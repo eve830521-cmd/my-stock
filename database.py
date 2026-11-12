@@ -243,10 +243,13 @@ def fetch_dart_api(endpoint, params):
     return None
 
 
-def get_historical_prices(stock_code, years=10, force_refresh=False):
+def get_historical_prices(stock_code, years=10, force_refresh=False, start_year=None):
     endpoint = "fdr_prices"
+    end_date = datetime.today()
+    target_start_year = int(start_year) if start_year else (end_date.year - years)
+    start_date = datetime(target_start_year, 1, 1)
     params_str = f"{stock_code}_{years}y_weekly"
-    today_str = datetime.today().strftime('%Y-%m-%d')
+    today_str = end_date.strftime('%Y-%m-%d')
 
     if not force_refresh:
         conn = _get_conn()
@@ -258,27 +261,37 @@ def get_historical_prices(stock_code, years=10, force_refresh=False):
             try:
                 cached_prices = json.loads(row[0])
                 if cached_prices:
-                    return cached_prices
+                    first_d = str(cached_prices[0].get('date', ''))
+                    # 과거 end_date.replace(year=...)로 인해 11월 중순부터 잘려 캐싱된 경우 1월 초부터 재수집
+                    if not first_d.startswith(f"{target_start_year}-11-"):
+                        return cached_prices
             except Exception:
                 pass
-
-    end_date = datetime.today()
-    start_date = end_date.replace(year=end_date.year - years)
 
     try:
         df = fdr.DataReader(stock_code, start_date.strftime('%Y-%m-%d'), end_date.strftime('%Y-%m-%d'))
         if df.empty:
             return []
 
-        # 매주 금요일(주말일) 종가 기준으로 리샘플링하되, 마지막 포인트는 실제 최신 거래일 날짜와 종가를 그대로 반영
-        df_weekly = df.resample('W-FRI').last()
-        df_weekly = df_weekly.dropna(subset=['Close'])
+        # 매주 금요일(주말일) 기준 주봉 OHLCV 리샘플링 (단, 마지막 포인트는 실제 최신 거래일 날짜와 종가 반영)
+        df_weekly = df.resample('W-FRI').agg({
+            'Open': 'first',
+            'High': 'max',
+            'Low': 'min',
+            'Close': 'last',
+            'Volume': 'sum'
+        }).dropna(subset=['Close'])
 
         prices = []
         for index, row_data in df_weekly.iterrows():
+            c_val = float(row_data['Close'])
             prices.append({
                 'date': index.strftime('%Y-%m-%d'),
-                'price': float(row_data['Close'])
+                'price': c_val,
+                'open': float(row_data['Open']) if pd.notna(row_data.get('Open')) and float(row_data['Open']) > 0 else c_val,
+                'high': float(row_data['High']) if pd.notna(row_data.get('High')) and float(row_data['High']) > 0 else c_val,
+                'low': float(row_data['Low']) if pd.notna(row_data.get('Low')) and float(row_data['Low']) > 0 else c_val,
+                'volume': float(row_data['Volume']) if pd.notna(row_data.get('Volume')) else 0.0,
             })
 
         if prices and not df.empty:
@@ -286,6 +299,10 @@ def get_historical_prices(stock_code, years=10, force_refresh=False):
             latest_actual_close = float(df.iloc[-1]['Close'])
             prices[-1]['date'] = latest_actual_date
             prices[-1]['price'] = latest_actual_close
+            if latest_actual_close > prices[-1].get('high', latest_actual_close):
+                prices[-1]['high'] = latest_actual_close
+            if latest_actual_close < prices[-1].get('low', latest_actual_close):
+                prices[-1]['low'] = latest_actual_close
 
         with _db_lock:
             conn = _get_conn()

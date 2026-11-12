@@ -48,3 +48,23 @@ When hovering over a point in the PBR band, the tooltip MUST display:
 2. The implied PBR Percentile (e.g., "Current PBR is at the 12th percentile of 10-year history")
 3. `Current TTM ROE` vs `10-Year Median ROE`.
 *This context immediately explains to the user if the stock is cheap due to a market panic (ROE is normal) or fundamental degradation (ROE has crashed).*
+
+## 8. Argon 4.0 Weekly Technical + DART Fundamental Swing Algorithm (`Sheet5(Band)`)
+To support mid-term swing entry timing (`Optimal Task 1`), `data_processor.py` computes and attaches the following weekly (W-FRI) columns to `Sheet5(Band)`:
+* **Moving Averages & Disparity (%)**:
+  - `MA5_W`, `MA20_W`, `MA60_W`, `MA120_W`
+  - `Disp5_W`, `Disp20_W`, `Disp60_W`, `Disp120_W` = `(price / MA_k - 1.0) * 100.0`
+* **Weekly Momentum & Money Flow**:
+  - `MACD_W` (EMA12 - EMA26), `MACD_Sig_W` (EMA9), `MACD_Hist_W`
+  - `MFI_14W` (14-Week Money Flow Index using `Typical_Price * Volume`)
+* **Rolling 104-Week Volume Profile (매물분석도 POC)**:
+  - `VP_POC_W`: Point of Control price with the highest cumulative volume across 20 price bins over the trailing 104 weeks (2 years).
+  - `VP_Dist_pct`: `(price / VP_POC_W - 1.0) * 100.0` (0~+12%: POC Breakout Support `+15 pts`, < -6%: Overhead Supply Resistance `-8 pts`).
+* **Combined Swing Score (`Swing_Score` 0~100 & `Swing_Grade` S/A/B/C)**:
+  - Integrates Weekly MA Alignment/Disparity + Volume Profile POC Support + Weekly MFI/MACD + DART Operating Margin (`이익률`) 13-week (QoQ) change.
+
+## 9. Prompt Caching Policy (4,096+ Token Static Prefix Pinning — 95% Input Cost Discount)
+When invoking Gemini 4.0 Argon repeatedly across multiple stocks:
+* Pin the static System Prompt and Canonical DART XBRL/IFRS Schema (`my-skill/korean-stock-analyzer/static_cache_prefix.md` + `Calculation_Spec_AI.md`, >= 4,096 tokens) at the **very beginning (Prefix)** of the context.
+* Place all dynamic variables (`corp_name`, `timestamp`, live stock prices, and company-specific tables) **at the end (Suffix)** of the prompt so that the prefix remains 100% byte-identical and achieves a 95% input cost reduction (`$2.00 -> $0.10 / 1M tokens`).
+

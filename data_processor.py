@@ -532,8 +532,9 @@ def compile_company_data(corp_name_or_query, start_year, end_year):
 
     df_raw = pd.DataFrame(raw_data_list)
 
-    # 10년 치 주가 가져오기 (오늘 이미 수집했다면 캐시에서 즉시 반환)
-    prices = get_historical_prices(stock_code, years=10) if stock_code else []
+    # 10년 치(2016년 초~현재) 주가 가져오기 (오늘 이미 수집했다면 캐시에서 즉시 반환)
+    price_start_year = min(int(start_year), datetime.today().year - 10)
+    prices = get_historical_prices(stock_code, years=10, start_year=price_start_year) if stock_code else []
 
     current_price = 0.0
     if prices:
@@ -731,7 +732,11 @@ def compile_company_data(corp_name_or_query, start_year, end_year):
     sheet3['ROE_10Y_Median'] = roe_10y_median
     sheet4['ROE_10Y_Median'] = roe_10y_median
 
-    df_q = sheet3[['ReportDate', '정상화EPS', 'BPS', '수정DPS', 'Year', 'Quarter', 'ROE', 'ROE_10Y_Median']].copy()
+    q_cols = [
+        'ReportDate', '정상화EPS', 'BPS', '수정DPS', 'Year', 'Quarter',
+        'ROE', 'ROE_10Y_Median', '매출액', '영업이익', '당기순이익', '이익률', '당기순이익률'
+    ]
+    df_q = sheet3[q_cols].copy()
     df_q.sort_values(['Year', 'ReportDate'], inplace=True)
     df_q.set_index('ReportDate', inplace=True)
 
@@ -748,9 +753,8 @@ def compile_company_data(corp_name_or_query, start_year, end_year):
 
         # --- 1. TTM 밴드 (주별) ---
         df_combined = pd.concat([df_prices, df_q], axis=1).sort_index()
-        df_combined[['정상화EPS', 'BPS', '수정DPS', 'Year', 'Quarter', 'ROE', 'ROE_10Y_Median']] = (
-            df_combined[['정상화EPS', 'BPS', '수정DPS', 'Year', 'Quarter', 'ROE', 'ROE_10Y_Median']].ffill().bfill()
-        )
+        fill_cols = [c for c in q_cols if c != 'ReportDate']
+        df_combined[fill_cols] = df_combined[fill_cols].ffill().bfill()
         df_monthly_band = df_combined.loc[df_prices.index].copy()
 
         df_monthly_band['PER'] = np.where(df_monthly_band['정상화EPS'] > 0, df_monthly_band['price'] / df_monthly_band['정상화EPS'], np.nan)
@@ -797,6 +801,76 @@ def compile_company_data(corp_name_or_query, start_year, end_year):
         df_monthly_band['Current_ROE'] = df_monthly_band['ROE']
         df_monthly_band['Median_ROE'] = df_monthly_band['ROE_10Y_Median']
 
+        # --- [Argon 4.0 최적 작업 1] 주봉 5·20·60·120주선 이격도 + MACD + MFI + 매물대(POC) + DART OPM 결합 스윙 지표 ---
+        p_ser = pd.to_numeric(df_monthly_band['price'], errors='coerce')
+        h_ser = pd.to_numeric(df_monthly_band['high'], errors='coerce').fillna(p_ser) if 'high' in df_monthly_band.columns else p_ser
+        l_ser = pd.to_numeric(df_monthly_band['low'], errors='coerce').fillna(p_ser) if 'low' in df_monthly_band.columns else p_ser
+        v_ser = pd.to_numeric(df_monthly_band['volume'], errors='coerce').fillna(1.0).replace(0, 1.0) if 'volume' in df_monthly_band.columns else pd.Series(1.0, index=df_monthly_band.index)
+
+        df_monthly_band['MA5_W'] = p_ser.rolling(5, min_periods=1).mean().round(1)
+        df_monthly_band['MA20_W'] = p_ser.rolling(20, min_periods=1).mean().round(1)
+        df_monthly_band['MA60_W'] = p_ser.rolling(60, min_periods=1).mean().round(1)
+        df_monthly_band['MA120_W'] = p_ser.rolling(120, min_periods=1).mean().round(1)
+
+        df_monthly_band['Disp5_W'] = np.where(df_monthly_band['MA5_W'] > 0, (p_ser / df_monthly_band['MA5_W'] - 1.0) * 100.0, 0.0).round(2)
+        df_monthly_band['Disp20_W'] = np.where(df_monthly_band['MA20_W'] > 0, (p_ser / df_monthly_band['MA20_W'] - 1.0) * 100.0, 0.0).round(2)
+        df_monthly_band['Disp60_W'] = np.where(df_monthly_band['MA60_W'] > 0, (p_ser / df_monthly_band['MA60_W'] - 1.0) * 100.0, 0.0).round(2)
+        df_monthly_band['Disp120_W'] = np.where(df_monthly_band['MA120_W'] > 0, (p_ser / df_monthly_band['MA120_W'] - 1.0) * 100.0, 0.0).round(2)
+
+        ema12_w = p_ser.ewm(span=12, adjust=False).mean()
+        ema26_w = p_ser.ewm(span=26, adjust=False).mean()
+        macd_w = ema12_w - ema26_w
+        macd_sig_w = macd_w.ewm(span=9, adjust=False).mean()
+        df_monthly_band['MACD_W'] = macd_w.round(1)
+        df_monthly_band['MACD_Sig_W'] = macd_sig_w.round(1)
+        df_monthly_band['MACD_Hist_W'] = (macd_w - macd_sig_w).round(1)
+
+        tp_w = (h_ser + l_ser + p_ser) / 3.0
+        rmf_w = tp_w * v_ser
+        tp_diff_w = tp_w.diff()
+        pos_f = pd.Series(np.where(tp_diff_w > 0, rmf_w, 0.0), index=df_monthly_band.index).rolling(14, min_periods=1).sum()
+        neg_f = pd.Series(np.where(tp_diff_w < 0, rmf_w, 0.0), index=df_monthly_band.index).rolling(14, min_periods=1).sum().replace(0, 1.0)
+        df_monthly_band['MFI_14W'] = (100.0 - (100.0 / (1.0 + (pos_f / neg_f)))).fillna(50.0).round(1)
+
+        # 104주(2년) 주봉 거래량 프로파일(매물분석도 POC) 산출
+        tp_np = tp_w.to_numpy(dtype=float)
+        vol_np = v_ser.to_numpy(dtype=float)
+        poc_arr = np.full(len(tp_np), np.nan, dtype=float)
+        for i in range(len(tp_np)):
+            s_i = max(0, i - 103)
+            w_tp = tp_np[s_i : i + 1]
+            w_vl = vol_np[s_i : i + 1]
+            v_mask = (w_tp > 0) & (~np.isnan(w_tp))
+            if not np.any(v_mask):
+                continue
+            vt, vv = w_tp[v_mask], w_vl[v_mask]
+            mn_p, mx_p = float(np.min(vt)), float(np.max(vt))
+            if mx_p <= mn_p or len(vt) < 3:
+                poc_arr[i] = round(float(vt[-1]), 1)
+            else:
+                hist_v, edges_v = np.histogram(vt, bins=20, range=(mn_p, mx_p), weights=vv)
+                idx_m = int(np.argmax(hist_v))
+                poc_arr[i] = round(float(0.5 * (edges_v[idx_m] + edges_v[idx_m + 1])), 1)
+        df_monthly_band['VP_POC_W'] = poc_arr
+        df_monthly_band['VP_Dist_pct'] = np.where(df_monthly_band['VP_POC_W'] > 0, (p_ser / df_monthly_band['VP_POC_W'] - 1.0) * 100.0, 0.0).round(2)
+
+        # DART 영업이익률(이익률) 추이 + 주봉 기술적 지표 결합 Swing_Score (0~100)
+        opm_ser = pd.to_numeric(df_monthly_band.get('이익률', 0.0), errors='coerce').fillna(0.0)
+        opm_diff = opm_ser.diff(13).fillna(0.0)  # 약 1개 분기(13주) 전 대비 OPM 변화량
+        ma_pts = np.where(
+            (df_monthly_band['MA5_W'] >= df_monthly_band['MA20_W']) & (df_monthly_band['MA20_W'] >= df_monthly_band['MA60_W']),
+            12,
+            np.where(df_monthly_band['MA20_W'] >= df_monthly_band['MA60_W'], 7, np.where(p_ser < df_monthly_band['MA60_W'], -10, 0)),
+        ) + np.where((df_monthly_band['Disp20_W'] >= -3.0) & (df_monthly_band['Disp20_W'] <= 12.0) & (p_ser >= df_monthly_band['MA60_W']), 10, np.where(df_monthly_band['Disp20_W'] > 28.0, -12, 0))
+        vp_pts = np.where((df_monthly_band['VP_Dist_pct'] >= 0.0) & (df_monthly_band['VP_Dist_pct'] <= 12.0), 15, np.where(df_monthly_band['VP_Dist_pct'] > 12.0, 8, np.where(df_monthly_band['VP_Dist_pct'] >= -6.0, 5, -8)))
+        mom_pts = np.where((df_monthly_band['MFI_14W'] >= 45.0) & (df_monthly_band['MFI_14W'] <= 72.0), 8, np.where(df_monthly_band['MFI_14W'] > 80.0, -8, 4)) + np.where(df_monthly_band['MACD_Hist_W'] > 0, 8, -5)
+        opm_pts = np.where(opm_diff >= 2.0, 15, np.where(opm_diff > 0.0, 5, np.where(opm_diff <= -1.5, -15, 0)))
+        df_monthly_band['Swing_Score'] = np.clip(50 + ma_pts + vp_pts + mom_pts + opm_pts, 0, 100).astype(int)
+        df_monthly_band['Swing_Grade'] = np.where(
+            df_monthly_band['Swing_Score'] >= 80, 'S',
+            np.where(df_monthly_band['Swing_Score'] >= 68, 'A', np.where(df_monthly_band['Swing_Score'] >= 50, 'B', 'C'))
+        )
+
         df_monthly_band.reset_index(inplace=True)
         if 'index' in df_monthly_band.columns:
             df_monthly_band['date'] = df_monthly_band['index'].dt.strftime('%Y-%m-%d')
@@ -812,7 +886,7 @@ def compile_company_data(corp_name_or_query, start_year, end_year):
         sheet4['BPS'] = np.where(sheet4['현재주식수'] > 0, sheet4['자본총계'] / sheet4['현재주식수'], np.nan)
         sheet4['수정DPS'] = np.where(sheet4['현재주식수'] > 0, sheet4['배당금'] / sheet4['현재주식수'], np.nan)
 
-        df_annual = sheet4[['Year', '정상화EPS', 'BPS', '수정DPS', 'ROE', 'ROE_10Y_Median']].copy()
+        df_annual = sheet4[['Year', '정상화EPS', 'BPS', '수정DPS', 'ROE', 'ROE_10Y_Median', '매출액', '영업이익', '당기순이익', '이익률', '당기순이익률']].copy()
 
         df_prices_dec = df_prices[df_prices.index.month == 12].copy()
         df_prices_dec['Year'] = df_prices_dec.index.year
