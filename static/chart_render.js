@@ -102,6 +102,68 @@ document.addEventListener('click', function(e) {
 
 const round2 = (val) => (val != null && typeof val === 'number' && !isNaN(val)) ? Math.round(val * 100) / 100 : null;
 const round1 = (val) => (val != null && typeof val === 'number' && !isNaN(val)) ? Math.round(val * 10) / 10 : null;
+const isValidPositiveNumber = (val) => (val != null && typeof val === 'number' && isFinite(val) && val > 0);
+
+// pandas Series.quantile(q, interpolation='linear')와 동일한 선형 보간 분위수 산출
+// (소표본 Annual 모드·단기 확대구간에서 상위 10%가 역사적 최고점과 동일해지는 왜곡 방지)
+function calcLinearQuantile(sortedAscVals, q) {
+    if (!sortedAscVals || sortedAscVals.length === 0) return null;
+    const n = sortedAscVals.length;
+    if (n === 1) return sortedAscVals[0];
+    const pos = (n - 1) * q;
+    const lo = Math.floor(pos);
+    const hi = Math.ceil(pos);
+    if (lo === hi) return sortedAscVals[lo];
+    return sortedAscVals[lo] + (sortedAscVals[hi] - sortedAscVals[lo]) * (pos - lo);
+}
+
+function calcBandStats(rows, key) {
+    if (!rows || rows.length === 0) return null;
+    const vals = rows
+        .map(d => d[key])
+        .filter(v => isValidPositiveNumber(v))
+        .sort((a, b) => a - b);
+    if (vals.length === 0) return null;
+    return {
+        count: vals.length,
+        min: vals[0],
+        p10: calcLinearQuantile(vals, 0.1),
+        median: calcLinearQuantile(vals, 0.5),
+        p90: calcLinearQuantile(vals, 0.9),
+        max: vals[vals.length - 1]
+    };
+}
+
+// 밸류에이션 밴드 환산주가 단일 산출 함수 (음수·0·NaN·Infinity 왜곡 원천 차단)
+// - PER: bandVal * 정상화EPS (정상화EPS > 0, bandVal > 0 필수)
+// - PBR: bandVal * BPS (BPS > 0, bandVal > 0 필수)
+// - 배당수익률: 수정DPS / (bandVal / 100) (수정DPS > 0, bandVal > 0 필수; 고배당=안전마진 저주가, 저배당=고주가)
+function calcConvertedPrice(key, row, bandVal) {
+    if (!row || !isValidPositiveNumber(bandVal)) return null;
+    let rawPrice = null;
+    if (key === 'PER') {
+        const eps = row['정상화EPS'];
+        if (!isValidPositiveNumber(eps)) return null;
+        rawPrice = bandVal * eps;
+    } else if (key === 'PBR') {
+        const bps = row['BPS'];
+        if (!isValidPositiveNumber(bps)) return null;
+        rawPrice = bandVal * bps;
+    } else if (key === '배당수익률') {
+        const dps = row['수정DPS'];
+        if (!isValidPositiveNumber(dps)) return null;
+        rawPrice = dps / (bandVal / 100);
+    } else {
+        return null;
+    }
+    if (!isValidPositiveNumber(rawPrice)) return null;
+    const rounded = Math.round(rawPrice);
+    return rounded > 0 ? rounded : null;
+}
+
+window.calcLinearQuantile = calcLinearQuantile;
+window.calcBandStats = calcBandStats;
+window.calcConvertedPrice = calcConvertedPrice;
 
 function withCorpTag(title) {
     if (!currentDisplayCorpName) return title;
@@ -1063,8 +1125,11 @@ function applyDySimulation() {
         let bandLabel = useAnnualBand ? '(연간/연말종가)' : '(TTM/주말종가)';
         let currentPriceFormatted = latestPrice ? latestPrice.toLocaleString() : '-';
 
-        let targetP90 = d => ((d['수정DPS'] && d['DY_Plus1SD'] > 0) ? Math.round(d['수정DPS'] / (d['DY_Plus1SD'] / 100)) : null);
-        let targetP10 = d => ((d['수정DPS'] && d['DY_Minus1SD'] > 0) ? Math.round(d['수정DPS'] / (d['DY_Minus1SD'] / 100)) : null);
+        let dyStats = calcBandStats(bandData, '배당수익률');
+        let targetMax = d => calcConvertedPrice('배당수익률', d, dyStats ? dyStats.max : null);
+        let targetP90 = d => calcConvertedPrice('배당수익률', d, dyStats ? dyStats.p90 : null);
+        let targetP10 = d => calcConvertedPrice('배당수익률', d, dyStats ? dyStats.p10 : null);
+        let targetMin = d => calcConvertedPrice('배당수익률', d, dyStats ? dyStats.min : null);
 
         chart.setOption({
             title: {
@@ -1077,8 +1142,10 @@ function applyDySimulation() {
                 {}, {}, {}, {}, {},
                 { data: bandData.map(d => round2(d['배당수익률'])) }, // 5: 배당수익률
                 {}, // 6: 주가
-                { data: bandData.map(targetP90) }, // 7: 상위 10% 환산주가
-                { data: bandData.map(targetP10) }  // 8: 하위 10% 환산주가
+                { data: bandData.map(targetMax) }, // 7: 역사적 최고점 환산주가 (안전마진)
+                { data: bandData.map(targetP90) }, // 8: 상위 10% 환산주가 (안전마진)
+                { data: bandData.map(targetP10) }, // 9: 하위 10% 환산주가 (저배당)
+                { data: bandData.map(targetMin) }  // 10: 역사적 최저점 환산주가 (저배당)
             ]
         });
 
@@ -1110,8 +1177,11 @@ function restoreOriginalDyBand() {
         let bandLabel = useAnnualBand ? '(연간/연말종가)' : '(TTM/주말종가)';
         let currentPriceFormatted = latestPrice ? latestPrice.toLocaleString() : '-';
 
-        let targetP90 = d => ((d['수정DPS'] && d['DY_Plus1SD'] > 0) ? Math.round(d['수정DPS'] / (d['DY_Plus1SD'] / 100)) : null);
-        let targetP10 = d => ((d['수정DPS'] && d['DY_Minus1SD'] > 0) ? Math.round(d['수정DPS'] / (d['DY_Minus1SD'] / 100)) : null);
+        let dyStats = calcBandStats(bandData, '배당수익률');
+        let targetMax = d => calcConvertedPrice('배당수익률', d, dyStats ? dyStats.max : null);
+        let targetP90 = d => calcConvertedPrice('배당수익률', d, dyStats ? dyStats.p90 : null);
+        let targetP10 = d => calcConvertedPrice('배당수익률', d, dyStats ? dyStats.p10 : null);
+        let targetMin = d => calcConvertedPrice('배당수익률', d, dyStats ? dyStats.min : null);
 
         chart.setOption({
             title: {
@@ -1124,8 +1194,10 @@ function restoreOriginalDyBand() {
                 {}, {}, {}, {}, {},
                 { data: bandData.map(d => round2(d['배당수익률'])) },
                 {},
+                { data: bandData.map(targetMax) },
                 { data: bandData.map(targetP90) },
-                { data: bandData.map(targetP10) }
+                { data: bandData.map(targetP10) },
+                { data: bandData.map(targetMin) }
             ]
         });
 
@@ -1681,15 +1753,67 @@ function renderCharts(viewData) {
             return Math.round(Number(value)).toLocaleString() + '원';
         };
         
+        // 밸류에이션 밴드 2단 범례 (윗줄: 차트 표시 선 / 아랫줄: 환산주가·보조지표 점 — 선/점 겹침 제거 및 위아래 구분)
+        const LEGEND_ICON_DASHED = 'path://M0,4 L6,4 L6,6.5 L0,6.5 Z M9,4 L15,4 L15,6.5 L9,6.5 Z M18,4 L24,4 L24,6.5 L18,6.5 Z';
+        const LEGEND_ICON_SOLID  = 'path://M0,4 L24,4 L24,6.8 L0,6.8 Z';
+        const LEGEND_ICON_THICK  = 'path://M0,3 L24,3 L24,7.5 L0,7.5 Z';
+
+        const buildBandLegends = (metricName, dotLegendNames) => [
+            {
+                top: 30,
+                left: 'center',
+                itemWidth: 22,
+                itemHeight: 10,
+                itemGap: 14,
+                textStyle: { color: '#e2e8f0', fontSize: 12 },
+                data: [
+                    { name: '역사적 최고점', icon: LEGEND_ICON_DASHED },
+                    { name: '상위 10%', icon: LEGEND_ICON_DASHED },
+                    { name: '10년 중앙값', icon: LEGEND_ICON_THICK },
+                    { name: '하위 10%', icon: LEGEND_ICON_DASHED },
+                    { name: '역사적 최저점', icon: LEGEND_ICON_DASHED },
+                    { name: metricName, icon: LEGEND_ICON_SOLID },
+                    { name: '주가', icon: LEGEND_ICON_SOLID }
+                ]
+            },
+            {
+                top: 56,
+                left: 'center',
+                itemWidth: 10,
+                itemHeight: 10,
+                itemGap: 14,
+                backgroundColor: 'rgba(15, 23, 42, 0.45)',
+                borderColor: '#334155',
+                borderWidth: 1,
+                borderRadius: 6,
+                padding: [4, 12],
+                textStyle: { color: '#cbd5e1', fontSize: 11.5 },
+                data: dotLegendNames.map(name => ({ name, icon: 'circle' }))
+            }
+        ];
+
+        const bandGridOption = { left: '3%', right: '4%', top: 108, bottom: '15%', containLabel: true };
+
+        const initPerStats = calcBandStats(bandData, 'PER');
+        const initPbrStats = calcBandStats(bandData, 'PBR');
+        const initDyStats  = calcBandStats(bandData, '배당수익률');
+
         // 10. PER 차트 (우측 주가축 왜곡 방지를 위해 환산주가는 숨김 3축에 격리 + axisPointer 비활성화)
-        let pMax = (bandData.length > 0 && bandData[0]['PER_Max']) ? bandData[0]['PER_Max'] : 0;
-        let p90 = (bandData.length > 0 && bandData[0]['PER_Plus1SD']) ? bandData[0]['PER_Plus1SD'] : 0;
+        let pMax = initPerStats ? initPerStats.max : 0;
+        let p90 = initPerStats ? initPerStats.p90 : 0;
         let perYAxisOpt = { type: 'value', name: 'PER(배)', scale: true };
         if (p90 > 0 && (pMax / p90 > 3.0) && pMax > 150) {
             perYAxisOpt.max = Math.max(150, Math.ceil(p90 * 1.5));
         }
 
         applyOption(9, `10. 주가수익비율 (PER) 밴드 ${bandLabel} (현재 주가: ${currentPrice}원)`, {
+            legend: buildBandLegends('PER', [
+                '역사적 최고점 환산주가',
+                '상위 10% 환산주가',
+                '하위 10% 환산주가',
+                '역사적 최저점 환산주가'
+            ]),
+            grid: bandGridOption,
             xAxis: { type: 'category', data: bandXAxis },
             yAxis: [
                 perYAxisOpt,
@@ -1697,48 +1821,84 @@ function renderCharts(viewData) {
                 { type: 'value', show: false, axisPointer: { show: false } }
             ],
             series: [
-                { name: '역사적 최고점', type: 'line', data: bandData.map(d => round2(d['PER_Max'])), lineStyle: { type: 'dashed', color: '#ff4d4f' }, symbol: 'none', tooltip: { valueFormatter: mulFormatter } },
-                { name: '상위 10%', type: 'line', data: bandData.map(d => round2(d['PER_Plus1SD'])), lineStyle: { type: 'dashed', color: '#ffa39e' }, symbol: 'none', tooltip: { valueFormatter: mulFormatter } },
-                { name: '10년 중앙값', type: 'line', data: bandData.map(d => round2(d['PER_Average'])), lineStyle: { color: '#e6a23c', width: 4 }, symbol: 'none', tooltip: { valueFormatter: mulFormatter } },
-                { name: '하위 10%', type: 'line', data: bandData.map(d => round2(d['PER_Minus1SD'])), lineStyle: { type: 'dashed', color: '#91caff' }, symbol: 'none', tooltip: { valueFormatter: mulFormatter } },
-                { name: '역사적 최저점', type: 'line', data: bandData.map(d => round2(d['PER_Min'])), lineStyle: { type: 'dashed', color: '#1890ff' }, symbol: 'none', tooltip: { valueFormatter: mulFormatter } },
+                { name: '역사적 최고점', type: 'line', data: bandData.map(() => initPerStats ? round2(initPerStats.max) : null), lineStyle: { type: 'dashed', color: '#ff4d4f' }, itemStyle: { color: '#ff4d4f' }, symbol: 'none', tooltip: { valueFormatter: mulFormatter } },
+                { name: '상위 10%', type: 'line', data: bandData.map(() => initPerStats ? round2(initPerStats.p90) : null), lineStyle: { type: 'dashed', color: '#ffa39e' }, itemStyle: { color: '#ffa39e' }, symbol: 'none', tooltip: { valueFormatter: mulFormatter } },
+                { name: '10년 중앙값', type: 'line', data: bandData.map(() => initPerStats ? round2(initPerStats.median) : null), lineStyle: { color: '#e6a23c', width: 4 }, itemStyle: { color: '#e6a23c' }, symbol: 'none', tooltip: { valueFormatter: mulFormatter } },
+                { name: '하위 10%', type: 'line', data: bandData.map(() => initPerStats ? round2(initPerStats.p10) : null), lineStyle: { type: 'dashed', color: '#91caff' }, itemStyle: { color: '#91caff' }, symbol: 'none', tooltip: { valueFormatter: mulFormatter } },
+                { name: '역사적 최저점', type: 'line', data: bandData.map(() => initPerStats ? round2(initPerStats.min) : null), lineStyle: { type: 'dashed', color: '#1890ff' }, itemStyle: { color: '#1890ff' }, symbol: 'none', tooltip: { valueFormatter: mulFormatter } },
                 { name: 'PER', type: 'line', data: bandData.map(d => round2(d['PER'])), lineStyle: { color: '#ffffff', width: 2 }, itemStyle: { color: '#ffffff' }, areaStyle: { opacity: 0.1 }, symbol: 'none', tooltip: { valueFormatter: mulFormatter } },
                 { 
                     name: '주가', 
                     type: 'line', 
                     yAxisIndex: 1, 
                     data: bandData.map(d => d['price']), 
-                    lineStyle: { color: '#00ff00', width: 2 }, 
+                    lineStyle: { color: '#00ff00', width: 2 },
+                    itemStyle: { color: '#00ff00' },
                     symbol: 'none',
                     tooltip: { valueFormatter: priceFormatter }
+                },
+                { 
+                    name: '역사적 최고점 환산주가', 
+                    type: 'line', 
+                    yAxisIndex: 2, 
+                    data: bandData.map(d => calcConvertedPrice('PER', d, initPerStats ? initPerStats.max : null)), 
+                    lineStyle: { opacity: 0 }, 
+                    itemStyle: { color: '#ff4d4f' }, 
+                    symbol: 'none',
+                    showSymbol: false,
+                    emphasis: { disabled: true },
+                    tooltip: { valueFormatter: priceFormatter } 
                 },
                 { 
                     name: '상위 10% 환산주가', 
                     type: 'line', 
                     yAxisIndex: 2, 
-                    data: bandData.map(d => d['정상화EPS'] ? Math.round(d['PER_Plus1SD'] * d['정상화EPS']) : null), 
+                    data: bandData.map(d => calcConvertedPrice('PER', d, initPerStats ? initPerStats.p90 : null)), 
                     lineStyle: { opacity: 0 }, 
                     itemStyle: { color: '#ffa39e' }, 
                     symbol: 'none',
-                    showSymbol: false, 
+                    showSymbol: false,
+                    emphasis: { disabled: true },
                     tooltip: { valueFormatter: priceFormatter } 
                 },
                 { 
                     name: '하위 10% 환산주가', 
                     type: 'line', 
                     yAxisIndex: 2, 
-                    data: bandData.map(d => d['정상화EPS'] ? Math.round(d['PER_Minus1SD'] * d['정상화EPS']) : null), 
+                    data: bandData.map(d => calcConvertedPrice('PER', d, initPerStats ? initPerStats.p10 : null)), 
                     lineStyle: { opacity: 0 }, 
                     itemStyle: { color: '#91caff' }, 
                     symbol: 'none',
-                    showSymbol: false, 
+                    showSymbol: false,
+                    emphasis: { disabled: true },
+                    tooltip: { valueFormatter: priceFormatter } 
+                },
+                { 
+                    name: '역사적 최저점 환산주가', 
+                    type: 'line', 
+                    yAxisIndex: 2, 
+                    data: bandData.map(d => calcConvertedPrice('PER', d, initPerStats ? initPerStats.min : null)), 
+                    lineStyle: { opacity: 0 }, 
+                    itemStyle: { color: '#1890ff' }, 
+                    symbol: 'none',
+                    showSymbol: false,
+                    emphasis: { disabled: true },
                     tooltip: { valueFormatter: priceFormatter } 
                 }
             ]
         });
 
-        // 11. PBR 차트 (상위/하위 10% 환산주가를 숨김 3축 yAxisIndex: 2로 격리하여 우측 주가축 왜곡 방지)
+        // 11. PBR 차트 (4종 환산주가 및 ROE를 숨김 3축 yAxisIndex: 2로 격리하여 우측 주가축 왜곡 방지)
         applyOption(10, `11. 주가순자산비율 (PBR) 밴드 ${bandLabel} (현재 주가: ${currentPrice}원)`, {
+            legend: buildBandLegends('PBR', [
+                '역사적 최고점 환산주가',
+                '상위 10% 환산주가',
+                '하위 10% 환산주가',
+                '역사적 최저점 환산주가',
+                '현재 ROE',
+                '10년 평균 ROE'
+            ]),
+            grid: bandGridOption,
             xAxis: { type: 'category', data: bandXAxis },
             yAxis: [
                 { type: 'value', name: 'PBR(배)', scale: true },
@@ -1746,41 +1906,68 @@ function renderCharts(viewData) {
                 { type: 'value', show: false, axisPointer: { show: false } }
             ],
             series: [
-                { name: '역사적 최고점', type: 'line', data: bandData.map(d => round2(d['PBR_Max'])), lineStyle: { type: 'dashed', color: '#ff4d4f' }, symbol: 'none', tooltip: { valueFormatter: mulFormatter } },
-                { name: '상위 10%', type: 'line', data: bandData.map(d => round2(d['PBR_Plus1SD'])), lineStyle: { type: 'dashed', color: '#ffa39e' }, symbol: 'none', tooltip: { valueFormatter: mulFormatter } },
-                { name: '10년 중앙값', type: 'line', data: bandData.map(d => round2(d['PBR_Average'])), lineStyle: { color: '#e6a23c', width: 4 }, symbol: 'none', tooltip: { valueFormatter: mulFormatter } },
-                { name: '하위 10%', type: 'line', data: bandData.map(d => round2(d['PBR_Minus1SD'])), lineStyle: { type: 'dashed', color: '#91caff' }, symbol: 'none', tooltip: { valueFormatter: mulFormatter } },
-                { name: '역사적 최저점', type: 'line', data: bandData.map(d => round2(d['PBR_Min'])), lineStyle: { type: 'dashed', color: '#1890ff' }, symbol: 'none', tooltip: { valueFormatter: mulFormatter } },
+                { name: '역사적 최고점', type: 'line', data: bandData.map(() => initPbrStats ? round2(initPbrStats.max) : null), lineStyle: { type: 'dashed', color: '#ff4d4f' }, itemStyle: { color: '#ff4d4f' }, symbol: 'none', tooltip: { valueFormatter: mulFormatter } },
+                { name: '상위 10%', type: 'line', data: bandData.map(() => initPbrStats ? round2(initPbrStats.p90) : null), lineStyle: { type: 'dashed', color: '#ffa39e' }, itemStyle: { color: '#ffa39e' }, symbol: 'none', tooltip: { valueFormatter: mulFormatter } },
+                { name: '10년 중앙값', type: 'line', data: bandData.map(() => initPbrStats ? round2(initPbrStats.median) : null), lineStyle: { color: '#e6a23c', width: 4 }, itemStyle: { color: '#e6a23c' }, symbol: 'none', tooltip: { valueFormatter: mulFormatter } },
+                { name: '하위 10%', type: 'line', data: bandData.map(() => initPbrStats ? round2(initPbrStats.p10) : null), lineStyle: { type: 'dashed', color: '#91caff' }, itemStyle: { color: '#91caff' }, symbol: 'none', tooltip: { valueFormatter: mulFormatter } },
+                { name: '역사적 최저점', type: 'line', data: bandData.map(() => initPbrStats ? round2(initPbrStats.min) : null), lineStyle: { type: 'dashed', color: '#1890ff' }, itemStyle: { color: '#1890ff' }, symbol: 'none', tooltip: { valueFormatter: mulFormatter } },
                 { name: 'PBR', type: 'line', data: bandData.map(d => round2(d['PBR'])), lineStyle: { color: '#ffffff', width: 2 }, itemStyle: { color: '#ffffff' }, areaStyle: { opacity: 0.1 }, symbol: 'none', tooltip: { valueFormatter: mulFormatter } },
                 { 
                     name: '주가', 
                     type: 'line', 
                     yAxisIndex: 1, 
                     data: bandData.map(d => d['price']), 
-                    lineStyle: { color: '#00ff00', width: 2 }, 
+                    lineStyle: { color: '#00ff00', width: 2 },
+                    itemStyle: { color: '#00ff00' },
                     symbol: 'none',
                     tooltip: { valueFormatter: priceFormatter }
+                },
+                { 
+                    name: '역사적 최고점 환산주가', 
+                    type: 'line', 
+                    yAxisIndex: 2, 
+                    data: bandData.map(d => calcConvertedPrice('PBR', d, initPbrStats ? initPbrStats.max : null)), 
+                    lineStyle: { opacity: 0 }, 
+                    itemStyle: { color: '#ff4d4f' }, 
+                    symbol: 'none',
+                    showSymbol: false,
+                    emphasis: { disabled: true },
+                    tooltip: { valueFormatter: priceFormatter } 
                 },
                 { 
                     name: '상위 10% 환산주가', 
                     type: 'line', 
                     yAxisIndex: 2, 
-                    data: bandData.map(d => d['BPS'] ? Math.round(d['PBR_Plus1SD'] * d['BPS']) : null), 
+                    data: bandData.map(d => calcConvertedPrice('PBR', d, initPbrStats ? initPbrStats.p90 : null)), 
                     lineStyle: { opacity: 0 }, 
                     itemStyle: { color: '#ffa39e' }, 
                     symbol: 'none',
-                    showSymbol: false, 
+                    showSymbol: false,
+                    emphasis: { disabled: true },
                     tooltip: { valueFormatter: priceFormatter } 
                 },
                 { 
                     name: '하위 10% 환산주가', 
                     type: 'line', 
                     yAxisIndex: 2, 
-                    data: bandData.map(d => d['BPS'] ? Math.round(d['PBR_Minus1SD'] * d['BPS']) : null), 
+                    data: bandData.map(d => calcConvertedPrice('PBR', d, initPbrStats ? initPbrStats.p10 : null)), 
                     lineStyle: { opacity: 0 }, 
                     itemStyle: { color: '#91caff' }, 
                     symbol: 'none',
-                    showSymbol: false, 
+                    showSymbol: false,
+                    emphasis: { disabled: true },
+                    tooltip: { valueFormatter: priceFormatter } 
+                },
+                { 
+                    name: '역사적 최저점 환산주가', 
+                    type: 'line', 
+                    yAxisIndex: 2, 
+                    data: bandData.map(d => calcConvertedPrice('PBR', d, initPbrStats ? initPbrStats.min : null)), 
+                    lineStyle: { opacity: 0 }, 
+                    itemStyle: { color: '#1890ff' }, 
+                    symbol: 'none',
+                    showSymbol: false,
+                    emphasis: { disabled: true },
                     tooltip: { valueFormatter: priceFormatter } 
                 },
                 { 
@@ -1791,6 +1978,8 @@ function renderCharts(viewData) {
                     symbol: 'none',
                     showSymbol: false, 
                     lineStyle: { opacity: 0 },
+                    itemStyle: { color: '#c084fc' },
+                    emphasis: { disabled: true },
                     tooltip: { valueFormatter: pctFormatter }
                 },
                 { 
@@ -1801,13 +1990,22 @@ function renderCharts(viewData) {
                     symbol: 'none',
                     showSymbol: false, 
                     lineStyle: { opacity: 0 },
+                    itemStyle: { color: '#34d399' },
+                    emphasis: { disabled: true },
                     tooltip: { valueFormatter: pctFormatter }
                 }
             ]
         });
 
-        // 12. 배당수익률 차트 (밴드 데이터 연동)
+        // 12. 배당수익률 차트 (밴드 데이터 연동, 4종 환산주가는 숨김 3축 yAxisIndex: 2 격리)
         applyOption(11, `12. 주가배당수익률 (Dividend Yield) 밴드 ${bandLabel} (현재 주가: ${currentPrice}원)`, {
+            legend: buildBandLegends('배당수익률', [
+                '역사적 최고점 환산주가 (안전마진)',
+                '상위 10% 환산주가 (안전마진)',
+                '하위 10% 환산주가 (저배당)',
+                '역사적 최저점 환산주가 (저배당)'
+            ]),
+            grid: bandGridOption,
             xAxis: { type: 'category', data: bandXAxis },
             yAxis: [
                 { type: 'value', name: '배당수익률(%)', axisLabel: { formatter: '{value}%' }, scale: true },
@@ -1815,41 +2013,68 @@ function renderCharts(viewData) {
                 { type: 'value', show: false, axisPointer: { show: false } }
             ],
             series: [
-                { name: '역사적 최고점', type: 'line', data: bandData.map(d => round2(d['DY_Max'])), lineStyle: { type: 'dashed', color: '#ff4d4f' }, symbol: 'none', tooltip: { valueFormatter: pctFormatter } },
-                { name: '상위 10%', type: 'line', data: bandData.map(d => round2(d['DY_Plus1SD'])), lineStyle: { type: 'dashed', color: '#ffa39e' }, symbol: 'none', tooltip: { valueFormatter: pctFormatter } },
-                { name: '10년 중앙값', type: 'line', data: bandData.map(d => round2(d['DY_Average'])), lineStyle: { color: '#e6a23c', width: 4 }, symbol: 'none', tooltip: { valueFormatter: pctFormatter } },
-                { name: '하위 10%', type: 'line', data: bandData.map(d => round2(d['DY_Minus1SD'])), lineStyle: { type: 'dashed', color: '#91caff' }, symbol: 'none', tooltip: { valueFormatter: pctFormatter } },
-                { name: '역사적 최저점', type: 'line', data: bandData.map(d => round2(d['DY_Min'])), lineStyle: { type: 'dashed', color: '#1890ff' }, symbol: 'none', tooltip: { valueFormatter: pctFormatter } },
+                { name: '역사적 최고점', type: 'line', data: bandData.map(() => initDyStats ? round2(initDyStats.max) : null), lineStyle: { type: 'dashed', color: '#ff4d4f' }, itemStyle: { color: '#ff4d4f' }, symbol: 'none', tooltip: { valueFormatter: pctFormatter } },
+                { name: '상위 10%', type: 'line', data: bandData.map(() => initDyStats ? round2(initDyStats.p90) : null), lineStyle: { type: 'dashed', color: '#ffa39e' }, itemStyle: { color: '#ffa39e' }, symbol: 'none', tooltip: { valueFormatter: pctFormatter } },
+                { name: '10년 중앙값', type: 'line', data: bandData.map(() => initDyStats ? round2(initDyStats.median) : null), lineStyle: { color: '#e6a23c', width: 4 }, itemStyle: { color: '#e6a23c' }, symbol: 'none', tooltip: { valueFormatter: pctFormatter } },
+                { name: '하위 10%', type: 'line', data: bandData.map(() => initDyStats ? round2(initDyStats.p10) : null), lineStyle: { type: 'dashed', color: '#91caff' }, itemStyle: { color: '#91caff' }, symbol: 'none', tooltip: { valueFormatter: pctFormatter } },
+                { name: '역사적 최저점', type: 'line', data: bandData.map(() => initDyStats ? round2(initDyStats.min) : null), lineStyle: { type: 'dashed', color: '#1890ff' }, itemStyle: { color: '#1890ff' }, symbol: 'none', tooltip: { valueFormatter: pctFormatter } },
                 { name: '배당수익률', type: 'line', data: bandData.map(d => round2(d['배당수익률'])), lineStyle: { color: '#ffffff', width: 2 }, itemStyle: { color: '#ffffff' }, areaStyle: { opacity: 0.1 }, symbol: 'none', tooltip: { valueFormatter: pctFormatter } },
                 { 
                     name: '주가', 
                     type: 'line', 
                     yAxisIndex: 1, 
                     data: bandData.map(d => d['price']), 
-                    lineStyle: { color: '#00ff00', width: 2 }, 
+                    lineStyle: { color: '#00ff00', width: 2 },
+                    itemStyle: { color: '#00ff00' },
                     symbol: 'none',
                     tooltip: { valueFormatter: priceFormatter }
+                },
+                { 
+                    name: '역사적 최고점 환산주가 (안전마진)', 
+                    type: 'line', 
+                    yAxisIndex: 2, 
+                    data: bandData.map(d => calcConvertedPrice('배당수익률', d, initDyStats ? initDyStats.max : null)), 
+                    lineStyle: { opacity: 0 }, 
+                    itemStyle: { color: '#ff4d4f' }, 
+                    symbol: 'none',
+                    showSymbol: false,
+                    emphasis: { disabled: true },
+                    tooltip: { valueFormatter: priceFormatter } 
                 },
                 { 
                     name: '상위 10% 환산주가 (안전마진)', 
                     type: 'line', 
                     yAxisIndex: 2, 
-                    data: bandData.map(d => (d['수정DPS'] && d['DY_Plus1SD'] > 0) ? Math.round(d['수정DPS'] / (d['DY_Plus1SD'] / 100)) : null), 
+                    data: bandData.map(d => calcConvertedPrice('배당수익률', d, initDyStats ? initDyStats.p90 : null)), 
                     lineStyle: { opacity: 0 }, 
                     itemStyle: { color: '#ffa39e' }, 
                     symbol: 'none',
-                    showSymbol: false, 
+                    showSymbol: false,
+                    emphasis: { disabled: true },
                     tooltip: { valueFormatter: priceFormatter } 
                 },
                 { 
                     name: '하위 10% 환산주가 (저배당)', 
                     type: 'line', 
                     yAxisIndex: 2, 
-                    data: bandData.map(d => (d['수정DPS'] && d['DY_Minus1SD'] > 0) ? Math.round(d['수정DPS'] / (d['DY_Minus1SD'] / 100)) : null), 
+                    data: bandData.map(d => calcConvertedPrice('배당수익률', d, initDyStats ? initDyStats.p10 : null)), 
                     lineStyle: { opacity: 0 }, 
                     itemStyle: { color: '#91caff' }, 
                     symbol: 'none',
-                    showSymbol: false, 
+                    showSymbol: false,
+                    emphasis: { disabled: true },
+                    tooltip: { valueFormatter: priceFormatter } 
+                },
+                { 
+                    name: '역사적 최저점 환산주가 (저배당)', 
+                    type: 'line', 
+                    yAxisIndex: 2, 
+                    data: bandData.map(d => calcConvertedPrice('배당수익률', d, initDyStats ? initDyStats.min : null)), 
+                    lineStyle: { opacity: 0 }, 
+                    itemStyle: { color: '#1890ff' }, 
+                    symbol: 'none',
+                    showSymbol: false,
+                    emphasis: { disabled: true },
                     tooltip: { valueFormatter: priceFormatter } 
                 }
             ]
@@ -2210,11 +2435,11 @@ function renderCharts(viewData) {
                     endIdx = Math.ceil(activeBandData.length * endPercent / 100) - 1;
                     if (startIdx < 0) startIdx = 0;
                     if (endIdx >= activeBandData.length) endIdx = activeBandData.length - 1;
+                    if (endIdx < startIdx) endIdx = startIdx;
                 }
                 
                 let sliced = activeBandData.slice(startIdx, endIdx + 1);
-                let allVals = sliced.map(d => d[key]).filter(v => v > 0);
-                let vals = allVals.slice();
+                let stats = calcBandStats(sliced, key);
 
                 // UI 기간 배지 및 입력란 동기화
                 let firstDate = new Date(activeBandData[0].date || `${activeBandData[0].Year}-01-01`);
@@ -2245,17 +2470,13 @@ function renderCharts(viewData) {
                     renderValuationAlignPanel(null, singleIdx);
                 }
                 
-                if (allVals.length > 0) {
-                    vals.sort((a,b) => a - b);
-                    let median = vals.length % 2 === 0 ? (vals[vals.length/2 - 1] + vals[vals.length/2]) / 2 : vals[Math.floor(vals.length/2)];
-                    let p10 = vals[Math.floor(vals.length * 0.1)] || vals[0];
-                    let p90 = vals[Math.floor(vals.length * 0.9)] || vals[vals.length - 1];
-                    let max = vals[vals.length - 1];
-                    let min = vals[0];
-                    
+                if (stats) {
+                    let { max, p90, median, p10, min } = stats;
                     let unit = key === '배당수익률' ? '%' : '배';
-                    let targetP90 = d => (key === 'PER' ? (d['정상화EPS'] ? Math.round(p90 * d['정상화EPS']) : null) : (key === 'PBR' ? (d['BPS'] ? Math.round(p90 * d['BPS']) : null) : ((d['수정DPS'] && p90 > 0) ? Math.round(d['수정DPS'] / (p90 / 100)) : null)));
-                    let targetP10 = d => (key === 'PER' ? (d['정상화EPS'] ? Math.round(p10 * d['정상화EPS']) : null) : (key === 'PBR' ? (d['BPS'] ? Math.round(p10 * d['BPS']) : null) : ((d['수정DPS'] && p10 > 0) ? Math.round(d['수정DPS'] / (p10 / 100)) : null)));
+                    let targetMax = d => calcConvertedPrice(key, d, max);
+                    let targetP90 = d => calcConvertedPrice(key, d, p90);
+                    let targetP10 = d => calcConvertedPrice(key, d, p10);
+                    let targetMin = d => calcConvertedPrice(key, d, min);
 
                     let yAxisUpdate = [];
                     if (key === 'PER') {
@@ -2279,14 +2500,31 @@ function renderCharts(viewData) {
                             { data: activeBandData.map(() => round2(min)) },
                             (key === '배당수익률' ? { data: activeBandData.map(d => round2(d['배당수익률'])) } : {}),
                             {}, // 주가
+                            { data: activeBandData.map(targetMax) },
                             { data: activeBandData.map(targetP90) },
-                            { data: activeBandData.map(targetP10) }
+                            { data: activeBandData.map(targetP10) },
+                            { data: activeBandData.map(targetMin) }
                         ]
                     });
                 } else {
+                    let nullSeries = activeBandData.map(() => null);
                     let simTitleSuffix = (isDySimActive && key === '배당수익률' && selectedDySimYear) ? ` [시뮬레이션: ${selectedDySimYear}년 DPS 반영]` : '';
                     chart.setOption({
-                        title: { text: withCorpTag(`${titlePrefix} ${bandLabel}${simTitleSuffix} (현재 주가: ${currentPrice}원, 확대구간 중앙값: -)`), left: 'center', top: 0, triggerEvent: true }
+                        title: { text: withCorpTag(`${titlePrefix} ${bandLabel}${simTitleSuffix} (현재 주가: ${currentPrice}원, 확대구간 중앙값: -)`), left: 'center', top: 0, triggerEvent: true },
+                        ...(key === 'PER' ? { yAxis: [{ max: null }] } : {}),
+                        series: [
+                            { data: nullSeries },
+                            { data: nullSeries },
+                            { data: nullSeries },
+                            { data: nullSeries },
+                            { data: nullSeries },
+                            (key === '배당수익률' ? { data: activeBandData.map(d => round2(d['배당수익률'])) } : {}),
+                            {}, // 주가
+                            { data: nullSeries },
+                            { data: nullSeries },
+                            { data: nullSeries },
+                            { data: nullSeries }
+                        ]
                     });
                 }
 
