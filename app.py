@@ -134,7 +134,14 @@ def search_company(
                     required_sheets = {"Sheet3(TTM)", "Sheet4(Annual)", "Sheet5(Band)", "Sheet6(AnnualBand)"}
                     if required_sheets.issubset(set(xl.sheet_names)):
                         df_check = xl.parse("Sheet3(TTM)")
-                        if not df_check.empty and "DPS" in df_check.columns:
+                        df_band_check = xl.parse("Sheet5(Band)")
+                        if (
+                            not df_check.empty
+                            and "DPS" in df_check.columns
+                            and not df_band_check.empty
+                            and "매출액" in df_band_check.columns
+                            and not str(df_band_check["date"].iloc[0]).startswith("2016-11-")
+                        ):
                             use_existing_excel = True
             except Exception:
                 use_existing_excel = False
@@ -161,12 +168,19 @@ def search_company(
 
         try:
             df_sheet5 = pd.read_excel(excel_path, sheet_name="Sheet5(Band)")
+            if not df_sheet5.empty and "date" in df_sheet5.columns:
+                df_sheet5 = df_sheet5[
+                    (df_sheet5["date"].astype(str) >= f"{start_year}-01-01")
+                    & (df_sheet5["date"].astype(str) <= f"{end_year}-12-31")
+                ]
             band_data = _clean_df_records(df_sheet5)
         except ValueError:
             band_data = []
 
         try:
             df_sheet6 = pd.read_excel(excel_path, sheet_name="Sheet6(AnnualBand)")
+            if not df_sheet6.empty and "Year" in df_sheet6.columns:
+                df_sheet6 = df_sheet6[(df_sheet6["Year"] >= start_year) & (df_sheet6["Year"] <= end_year)]
             annual_band_data = _clean_df_records(df_sheet6)
         except ValueError:
             annual_band_data = []

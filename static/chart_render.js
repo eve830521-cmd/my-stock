@@ -67,6 +67,16 @@ const chartExplanations = {
         title: "5-1. 연간 배당총액 및 배당성향 (안전성)",
         purpose: "기업의 장기 배당 정책의 지속성과 성장성, 그리고 당기순이익 대비 연간 배당총액 지급 비율(배당성향)을 확인합니다.",
         action: "연간 배당총액이 삭감 없이 꾸준히 유지/증가하는지 확인하고, 배당성향이 과도하게 높아(예: 80% 초과) 이익 체력을 넘어서는 무리한 배당인지, 아니면 실적 기반의 안정적 배당인지 판별합니다. 현재의 고배당수익률이 일시적인지 구조적인지 검증하는 데 필수적입니다."
+    },
+    13: { // 13번 차트
+        title: "13. 실적&주가 히스토리 (TTM 상관관계 분석)",
+        purpose: "2016년부터 현재까지 연환산(TTM) 매출액, 영업이익, 당기순이익의 흐름과 주봉주가 간의 장기 동행성 및 피어슨 상관계수(r)를 파악합니다.",
+        action: "이 기업의 주가가 외형 성장(매출액), 본업 수익성(영업이익), 최종 이익(당기순이익) 중 어느 지표에 가장 민감하게 동조(상관계수 r 우위)하는지 확인합니다. 핵심 동조 실적(TTM)은 우상향하는데 주가가 일시적으로 하락해 괴리가 벌어진 구간은 훌륭한 매수 기회이며, 실적 뒷받침 없이 주가만 급등한 구간은 과열 경계 신호로 활용합니다."
+    },
+    valAlign: {
+        title: "밸류에이션 밴드 주가 방향성 진단 (PER · PBR · 주가배당수익률)",
+        purpose: "6·12·24·36·60개월 및 전체 구간마다 PER·PBR·주가배당수익률 중 어느 밸류에이션 밴드가 주가 방향을 가장 잘 설명하고 추종했는지 정량 판정합니다. [밴드 적합도(추천)] 모드는 ① 펀더멘털 기준가 설명력 R²_band(55%, 1 - Var(ln 지표)/Var(ln 주가))와 ② 밴드 저평가→반등·고평가→조정 평균회귀 적중도(45%)를 0~100점으로 결합해 6개월 DPS 고정 착시·PBR 쏠림·가치함정을 제거합니다. [차트선 동행(r)] 모드는 차트 위 지표선과 주가선의 직접 상관계수(배당수익률은 역방향 -r)를 보여줍니다.",
+        action: "1) 상단 6개 기간 카드로 단기(6~12M)와 중장기(24~60M) 주지표가 일관되는지 또는 사이클에 따라 교체되는지 확인하세요. 2) 중앙 배당수익률 1.5% 미만 저배당 종목은 배당 밴드가 1위 판정에서 자동 제외(참고 표기)됩니다. 3) 'PER 역행' 경고가 뜬 구간은 이익 급변으로 PER과 주가가 반대로 움직이는 시클리컬 함정 구간이므로 PBR이나 실적 추이를 우선 점검하세요. 4) 3개 지표 카드를 클릭하면 아래 해당 밴드 차트로 바로 이동해 개별 확인할 수 있습니다."
     }
 };
 
@@ -91,6 +101,7 @@ document.addEventListener('click', function(e) {
 });
 
 const round2 = (val) => (val != null && typeof val === 'number' && !isNaN(val)) ? Math.round(val * 100) / 100 : null;
+const round1 = (val) => (val != null && typeof val === 'number' && !isNaN(val)) ? Math.round(val * 10) / 10 : null;
 
 function withCorpTag(title) {
     if (!currentDisplayCorpName) return title;
@@ -99,8 +110,683 @@ function withCorpTag(title) {
 
 let currentMode = 'TTM'; // 'TTM' or 'Annual'
 let syncBandPeriods = true;
-let currentBandMonths = { 9: 'all', 10: 'all', 11: 'all' };
+let currentBandMonths = { 9: 'all', 10: 'all', 11: 'all', 13: 'all' };
+let currentEpScaleMode = 'multi'; // 'multi' | 'single' | 'norm'
 let isSyncingZoom = false;
+
+// 밸류에이션 밴드 방향성 진단 상태
+let currentValAlignMode = 'fit'; // 'fit' (밴드 적합도 추천) | 'visual' (차트선 동행 r)
+let currentValAlignActivePeriod = 'all'; // 6 | 12 | 24 | 36 | 60 | 'all' | custom number
+let currentValAlignRange = null; // { startDate, endDate, months, isFull }
+let lastAlignPresetTrigger = { months: null, ts: 0 };
+const VAL_ALIGN_PRESETS = [6, 12, 24, 36, 60, 'all'];
+const VAL_ALIGN_MIN_DY = 1.5; // 중앙 배당수익률 1.5% 미만은 저배당 참고(1위 판정 제외)
+
+function calcPearsonCorrelation(arrX, arrY) {
+    if (!arrX || !arrY || arrX.length !== arrY.length) return null;
+    let pairs = [];
+    for (let i = 0; i < arrX.length; i++) {
+        let x = arrX[i];
+        let y = arrY[i];
+        if (x != null && y != null && typeof x === 'number' && typeof y === 'number' && isFinite(x) && isFinite(y)) {
+            pairs.push([x, y]);
+        }
+    }
+    if (pairs.length < 3) return null;
+    let n = pairs.length;
+    let sumX = 0, sumY = 0;
+    for (let i = 0; i < n; i++) {
+        sumX += pairs[i][0];
+        sumY += pairs[i][1];
+    }
+    let meanX = sumX / n;
+    let meanY = sumY / n;
+    let num = 0, denX = 0, denY = 0;
+    for (let i = 0; i < n; i++) {
+        let dx = pairs[i][0] - meanX;
+        let dy = pairs[i][1] - meanY;
+        num += dx * dy;
+        denX += dx * dx;
+        denY += dy * dy;
+    }
+    if (denX <= 0 || denY <= 0) return null;
+    let r = num / Math.sqrt(denX * denY);
+    if (!isFinite(r)) return null;
+    return Math.max(-1, Math.min(1, r));
+}
+
+function formatCorrValue(r) {
+    if (r == null || isNaN(r)) return '-';
+    let val = (Math.round(r * 100) / 100).toFixed(2);
+    return (r > 0 ? '+' : '') + val;
+}
+
+function describeCorrStrength(r) {
+    if (r == null || isNaN(r)) return '산출불가';
+    if (r >= 0.7) return '강한 동행';
+    if (r >= 0.4) return '뚜렷한 동행';
+    if (r >= 0.2) return '약한 동행';
+    if (r > -0.2) return '무상관/독립';
+    return '역상관(괴리)';
+}
+
+// =========================================================================
+// 밸류에이션 밴드 주가 방향성 진단 엔진 (PER / PBR / 주가배당수익률)
+// =========================================================================
+function calcMedianVal(arr) {
+    if (!arr || arr.length === 0) return null;
+    const sorted = arr.slice().sort((a, b) => a - b);
+    const mid = Math.floor(sorted.length / 2);
+    return sorted.length % 2 === 0 ? (sorted[mid - 1] + sorted[mid]) / 2 : sorted[mid];
+}
+
+function calcVarianceVal(arr) {
+    if (!arr || arr.length < 2) return null;
+    let sum = 0;
+    for (let i = 0; i < arr.length; i++) sum += arr[i];
+    const mean = sum / arr.length;
+    let sq = 0;
+    for (let i = 0; i < arr.length; i++) {
+        const d = arr[i] - mean;
+        sq += d * d;
+    }
+    return sq / arr.length;
+}
+
+function calcBandR2(prices, mults) {
+    if (!prices || !mults || prices.length !== mults.length) return null;
+    const logP = [];
+    const logM = [];
+    for (let i = 0; i < prices.length; i++) {
+        const p = prices[i];
+        const m = mults[i];
+        if (p != null && m != null && typeof p === 'number' && typeof m === 'number' && isFinite(p) && isFinite(m) && p > 0 && m > 0) {
+            logP.push(Math.log(p));
+            logM.push(Math.log(m));
+        }
+    }
+    if (logP.length < 5) return null;
+    const vp = calcVarianceVal(logP);
+    const vm = calcVarianceVal(logM);
+    if (vp == null || vm == null || vp < 1e-12) return null;
+    return 1.0 - (vm / vp);
+}
+
+function calcBandReversion(prices, mults, invert = false) {
+    if (!prices || !mults || prices.length !== mults.length) return null;
+    const n = prices.length;
+    const h = n <= 32 ? 4 : (n <= 60 ? 8 : 13);
+    if (n < h + 6) return null;
+    const xs = [];
+    const ys = [];
+    for (let i = 0; i < n - h; i++) {
+        const p0 = prices[i];
+        const p1 = prices[i + h];
+        const m = mults[i];
+        if (
+            p0 != null && p1 != null && m != null &&
+            typeof p0 === 'number' && typeof p1 === 'number' && typeof m === 'number' &&
+            isFinite(p0) && isFinite(p1) && isFinite(m) &&
+            p0 > 0 && p1 > 0 && m > 0
+        ) {
+            xs.push(Math.log(m));
+            ys.push(Math.log(p1 / p0));
+        }
+    }
+    if (xs.length < 6) return null;
+    const r = calcPearsonCorrelation(xs, ys);
+    if (r == null || isNaN(r)) return null;
+    return invert ? r : -r;
+}
+
+function calcVisualBandCorr(prices, mults, invert = false) {
+    if (!prices || !mults || prices.length !== mults.length) return { aligned: null, raw: null };
+    const vp = [];
+    const vm = [];
+    for (let i = 0; i < prices.length; i++) {
+        const p = prices[i];
+        const m = mults[i];
+        if (p != null && m != null && typeof p === 'number' && typeof m === 'number' && isFinite(p) && isFinite(m) && p > 0 && m > 0) {
+            vp.push(p);
+            vm.push(m);
+        }
+    }
+    if (vp.length < 5) return { aligned: null, raw: null };
+    const raw = calcPearsonCorrelation(vp, vm);
+    if (raw == null || isNaN(raw)) return { aligned: null, raw: null };
+    return { aligned: invert ? -raw : raw, raw };
+}
+
+function sliceWeeklyBandByMonths(weeklyData, months) {
+    if (!weeklyData || weeklyData.length === 0) {
+        return { slice: [], startDate: '', endDate: '', months: 0, isFull: true };
+    }
+    const firstStr = weeklyData[0].date || `${weeklyData[0].Year}-01-01`;
+    const lastStr = weeklyData[weeklyData.length - 1].date || `${weeklyData[weeklyData.length - 1].Year}-12-31`;
+    const startAll = new Date(firstStr);
+    const endDate = new Date(lastStr);
+    const totalMonths = Math.max(1, Math.round((endDate - startAll) / (1000 * 60 * 60 * 24 * 30.4375)));
+
+    if (months === 'all' || !months || months <= 0 || parseInt(months) >= totalMonths) {
+        return {
+            slice: weeklyData,
+            startDate: firstStr,
+            endDate: lastStr,
+            months: totalMonths,
+            isFull: true
+        };
+    }
+
+    const m = parseInt(months);
+    const targetStart = new Date(endDate);
+    targetStart.setMonth(targetStart.getMonth() - m);
+    let startIdx = weeklyData.findIndex(d => new Date(d.date || `${d.Year}-01-01`) >= targetStart);
+    if (startIdx === -1) startIdx = 0;
+    const sliced = weeklyData.slice(startIdx);
+    return {
+        slice: sliced,
+        startDate: sliced[0].date || firstStr,
+        endDate: sliced[sliced.length - 1].date || lastStr,
+        months: m,
+        isFull: false
+    };
+}
+
+function sliceWeeklyBandByDateRange(weeklyData, startDateStr, endDateStr, monthsHint, isFullHint) {
+    if (!weeklyData || weeklyData.length === 0) {
+        return { slice: [], startDate: '', endDate: '', months: 0, isFull: true };
+    }
+    if (isFullHint || !startDateStr || !endDateStr) {
+        return sliceWeeklyBandByMonths(weeklyData, 'all');
+    }
+    const sDate = String(startDateStr).length === 4 ? `${startDateStr}-01-01` : String(startDateStr);
+    const eDate = String(endDateStr).length === 4 ? `${endDateStr}-12-31` : String(endDateStr);
+    let sliced = weeklyData.filter(d => {
+        const cur = String(d.date || `${d.Year}-01-01`);
+        return cur >= sDate && cur <= eDate;
+    });
+    if (sliced.length < 5) {
+        return sliceWeeklyBandByMonths(weeklyData, monthsHint || 'all');
+    }
+    const actualStart = sliced[0].date || sDate;
+    const actualEnd = sliced[sliced.length - 1].date || eDate;
+    const calcM = Math.max(1, Math.round((new Date(actualEnd) - new Date(actualStart)) / (1000 * 60 * 60 * 24 * 30.4375)));
+    return {
+        slice: sliced,
+        startDate: actualStart,
+        endDate: actualEnd,
+        months: monthsHint || calcM,
+        isFull: false
+    };
+}
+
+function getValAlignGrade(mode, value) {
+    if (value == null || isNaN(value)) {
+        return { label: '산출불가', cls: 'grade-low' };
+    }
+    if (mode === 'fit') {
+        if (value >= 70) return { label: '강한 적합', cls: 'grade-strong' };
+        if (value >= 55) return { label: '양호 동조', cls: 'grade-good' };
+        if (value >= 50) return { label: '약한 동조', cls: 'grade-weak' };
+        return { label: '밴드 이탈/추세', cls: 'grade-low' };
+    }
+    if (value >= 0.70) return { label: '강한 동행', cls: 'grade-strong' };
+    if (value >= 0.40) return { label: '뚜렷한 동행', cls: 'grade-good' };
+    if (value >= 0.20) return { label: '약한 동행', cls: 'grade-weak' };
+    return { label: '괴리/역행', cls: 'grade-low' };
+}
+
+function evaluateValuationAlignment(slicedRows, mode = currentValAlignMode) {
+    const prices = (slicedRows || []).map(d => d['price']);
+    const pers = (slicedRows || []).map(d => d['PER']);
+    const pbrs = (slicedRows || []).map(d => d['PBR']);
+    const dys = (slicedRows || []).map(d => d['배당수익률']);
+    const dpss = (slicedRows || []).map(d => d['수정DPS']);
+
+    const validDys = dys.filter(v => v != null && typeof v === 'number' && isFinite(v) && v > 0);
+    const dyMedian = calcMedianVal(validDys);
+    const dyEligible = (validDys.length >= 5 && dyMedian != null && dyMedian >= VAL_ALIGN_MIN_DY);
+
+    const validDps = dpss.filter(v => v != null && typeof v === 'number' && isFinite(v) && v > 0);
+    const dpsMedian = calcMedianVal(validDps);
+    const dpsChanged = (
+        validDps.length >= 2 &&
+        dpsMedian != null &&
+        dpsMedian > 0 &&
+        ((Math.max(...validDps) - Math.min(...validDps)) / dpsMedian) > 1e-4
+    );
+
+    const buildMetric = (key, shortName, fullName, cardId, colorCls, arr, invert, eligible, excludedReason) => {
+        const r2 = calcBandR2(prices, arr);
+        const rev = calcBandReversion(prices, arr, invert);
+        const vis = calcVisualBandCorr(prices, arr, invert);
+
+        let fitScore = null;
+        if (r2 != null && rev != null && isFinite(r2) && isFinite(rev)) {
+            const r2Clipped = Math.max(-1.0, Math.min(1.0, r2));
+            const raw = 0.55 * r2Clipped + 0.45 * rev;
+            fitScore = round1((raw + 1.0) * 50.0);
+        }
+
+        const primaryVal = (mode === 'fit') ? fitScore : vis.aligned;
+        const grade = getValAlignGrade(mode, primaryVal);
+
+        return {
+            key,
+            shortName,
+            fullName,
+            cardId,
+            colorCls,
+            invert,
+            eligible,
+            excludedReason: eligible ? null : excludedReason,
+            r2,
+            rev,
+            fitScore,
+            visAligned: vis.aligned,
+            visRaw: vis.raw,
+            primaryVal,
+            grade,
+            perInversionWarn: (key === 'PER' && vis.raw != null && vis.raw < 0),
+            dpsFixedNote: (key === 'DY' && eligible && !dpsChanged),
+            dyMedian: key === 'DY' ? dyMedian : null
+        };
+    };
+
+    const dyExclText = (validDys.length < 5 || dyMedian == null)
+        ? '무배당/데이터 부족'
+        : `저배당 참고 (중앙 ${round2(dyMedian)}% < ${VAL_ALIGN_MIN_DY}%)`;
+
+    const items = {
+        PER: buildMetric('PER', 'PER', '10. PER 밴드', 'perBandCard', 'ind-per', pers, false, true, null),
+        PBR: buildMetric('PBR', 'PBR', '11. PBR 밴드', 'pbrBandCard', 'ind-pbr', pbrs, false, true, null),
+        DY:  buildMetric('DY', '배당수익률', '12. 주가배당수익률 밴드', 'dyBandCard', 'ind-dy', dys, true, dyEligible, dyExclText)
+    };
+
+    const ranked = [items.PER, items.PBR, items.DY]
+        .filter(it => it.eligible && it.primaryVal != null && isFinite(it.primaryVal))
+        .sort((a, b) => b.primaryVal - a.primaryVal);
+
+    const winner = ranked.length > 0 ? ranked[0] : null;
+    const winnerKey = winner ? winner.key : null;
+
+    let summaryNote = '유효한 밸류에이션 시계열이 부족합니다.';
+    if (winner) {
+        if (mode === 'fit') {
+            if (winner.fitScore < 50) {
+                summaryNote = `이 구간은 3개 밴드 모두 괴리가 큰 추세/이탈 국면입니다. 상대 우위는 ${winner.shortName}이며 펀더멘털 변화 확인이 필요합니다.`;
+            } else if (winner.key === 'PER') {
+                summaryNote = '정상화 EPS 기준가가 주가 방향을 가장 밀착 추종하며 PER 밴드 회귀력이 우세합니다.';
+            } else if (winner.key === 'PBR') {
+                summaryNote = '순자산(BPS) 기준가와 PBR 박스권 회귀력이 주가 흐름을 가장 안정적으로 설명합니다.';
+            } else {
+                summaryNote = `배당수익률(중앙 ${round2(dyMedian)}%) 하방 지지와 배당 기준가 추종력이 가장 뛰어납니다.`;
+            }
+        } else {
+            if (winner.visAligned < 0.2) {
+                summaryNote = '조회 구간에서 3개 지표 모두 주가와 동행성이 낮습니다.';
+            } else if (winner.key === 'DY') {
+                summaryNote = winner.dpsFixedNote
+                    ? '주가 상승 시 배당수익률이 반대로 정확히 움직였습니다. (구간 내 DPS 고정 참고)'
+                    : '주가와 배당수익률이 역방향(주가↑ ⇔ 배당률↓)으로 가장 일관되게 연동되었습니다.';
+            } else {
+                summaryNote = `차트상 ${winner.shortName} 선과 주가 선이 가장 같은 방향으로 정교하게 동행했습니다.`;
+            }
+        }
+    }
+
+    return {
+        mode,
+        n: (slicedRows || []).length,
+        startDate: slicedRows && slicedRows.length > 0 ? (slicedRows[0].date || '') : '',
+        endDate: slicedRows && slicedRows.length > 0 ? (slicedRows[slicedRows.length - 1].date || '') : '',
+        items,
+        winnerKey,
+        winner,
+        dyMedian,
+        dyEligible,
+        summaryNote
+    };
+}
+
+function formatAlignPrimaryValue(mode, val) {
+    if (val == null || isNaN(val)) return '-';
+    if (mode === 'fit') return `${val.toFixed(1)}점`;
+    return `r=${formatCorrValue(val)}`;
+}
+
+function calcBarWidthPct(mode, val) {
+    if (val == null || isNaN(val)) return 0;
+    if (mode === 'fit') return Math.max(2, Math.min(100, val));
+    return Math.max(2, Math.min(100, ((val + 1.0) / 2.0) * 100));
+}
+
+function updateIndividualBandCardBadges(evalResult, singleChartIndex = null) {
+    const mapList = [
+        { chartIdx: 9,  key: 'PER', cardId: 'perBandCard', badgeId: 'perAlignBadge' },
+        { chartIdx: 10, key: 'PBR', cardId: 'pbrBandCard', badgeId: 'pbrAlignBadge' },
+        { chartIdx: 11, key: 'DY',  cardId: 'dyBandCard',  badgeId: 'dyAlignBadge' }
+    ];
+
+    mapList.forEach(cfg => {
+        if (singleChartIndex != null && cfg.chartIdx !== singleChartIndex) return;
+        const card = document.getElementById(cfg.cardId);
+        const badge = document.getElementById(cfg.badgeId);
+        if (!card || !badge) return;
+
+        if (!evalResult || !evalResult.items || !evalResult.items[cfg.key]) {
+            card.classList.remove('band-card-winner');
+            badge.className = 'band-align-badge';
+            badge.textContent = '';
+            return;
+        }
+
+        const item = evalResult.items[cfg.key];
+        const isWinner = (evalResult.winnerKey === cfg.key);
+        const isStrongWinner = isWinner && (
+            (evalResult.mode === 'fit' && item.fitScore != null && item.fitScore >= 50) ||
+            (evalResult.mode === 'visual' && item.visAligned != null && item.visAligned >= 0.2)
+        );
+
+        card.classList.toggle('band-card-winner', isStrongWinner);
+
+        if (!item.eligible) {
+            badge.className = 'band-align-badge is-excluded';
+            badge.textContent = item.excludedReason || '판정 제외';
+            badge.title = '구간 중앙 배당수익률이 1.5% 미만이거나 데이터가 부족해 1위 판정에서 제외되었습니다.';
+            return;
+        }
+
+        const valStr = formatAlignPrimaryValue(evalResult.mode, item.primaryVal);
+        if (isWinner) {
+            badge.className = isStrongWinner ? 'band-align-badge is-winner' : 'band-align-badge is-warn';
+            const prefix = isStrongWinner ? '★ 현 구간 최적 지표' : '▲ 상대 1위 (이탈 구간)';
+            const extra = item.perInversionWarn ? ' · ⚠️ PER역행' : '';
+            badge.textContent = `${prefix} · ${valStr}${extra}`;
+        } else if (item.perInversionWarn) {
+            badge.className = 'band-align-badge is-warn';
+            badge.textContent = `⚠️ PER 역행 (r=${formatCorrValue(item.visRaw)}) · ${valStr}`;
+        } else {
+            badge.className = 'band-align-badge is-normal';
+            const label = evalResult.mode === 'fit' ? '적합도' : (cfg.key === 'DY' ? '역동행' : '동행');
+            badge.textContent = `${label} ${valStr}`;
+        }
+        badge.title = evalResult.mode === 'fit'
+            ? `밴드 주가 설명력 R²=${item.r2 != null ? formatCorrValue(item.r2) : '-'} / 평균회귀=${item.rev != null ? formatCorrValue(item.rev) : '-'} / 차트동행 r=${item.visRaw != null ? formatCorrValue(item.visRaw) : '-'}`
+            : `차트 지표선↔주가 상관계수 (배당수익률은 역방향 -r 기준)`;
+    });
+}
+
+function renderValuationAlignPanel(activeRangeOverride = null, singleChartIndex = null) {
+    const panel = document.getElementById('valAlignPanel');
+    const matrixEl = document.getElementById('valPeriodMatrix');
+    const detailEl = document.getElementById('valAlignDetail');
+    const titleEl = document.getElementById('valAlignTitle');
+    const basisEl = document.getElementById('valAlignBasisTag');
+    if (!panel || !matrixEl || !detailEl) return;
+
+    const weeklyData = window.cleanWeeklyBandData;
+    if (!weeklyData || weeklyData.length < 5) {
+        panel.style.display = 'none';
+        updateIndividualBandCardBadges(null);
+        return;
+    }
+
+    panel.style.display = 'block';
+    if (titleEl) {
+        titleEl.textContent = withCorpTag('🎯 밸류에이션 밴드 주가 방향성 진단');
+    }
+    if (basisEl) {
+        basisEl.textContent = currentMode === 'Annual'
+            ? '주봉(TTM) 기준 산출 · 저배당 <1.5% 참고분리'
+            : '주봉(TTM) 기준 · 저배당 <1.5% 참고분리';
+    }
+
+    // 모드 토글 버튼 활성 상태 동기화
+    const modeBtns = document.getElementById('valAlignModeBtns');
+    if (modeBtns) {
+        modeBtns.querySelectorAll('.btn-period').forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.mode === currentValAlignMode);
+        });
+    }
+
+    // 1. 6개 표준 기간(6·12·24·36·60개월·전체) 매트릭스 일괄 산출 및 렌더링
+    let matrixHtml = '';
+    VAL_ALIGN_PRESETS.forEach(p => {
+        const slicedObj = sliceWeeklyBandByMonths(weeklyData, p);
+        const res = evaluateValuationAlignment(slicedObj.slice, currentValAlignMode);
+        const isActive = (String(currentValAlignActivePeriod) === String(p));
+        const pLabel = p === 'all' ? '전체' : `${p}개월`;
+        const w = res.winner;
+        const indCls = w ? w.colorCls : 'ind-none';
+        const indText = w ? (w.key === 'DY' ? '배당수익률' : w.shortName) : '산출불가';
+        const scoreText = w ? formatAlignPrimaryValue(currentValAlignMode, w.primaryVal) : '-';
+        const gradeCls = w ? w.grade.cls : 'grade-low';
+        const gradeText = w ? w.grade.label : '데이터 부족';
+        const argStr = p === 'all' ? "'all'" : p;
+
+        matrixHtml += `
+            <button type="button" class="val-period-chip ${isActive ? 'active' : ''}" onclick="selectAlignPeriod(${argStr})" title="${pLabel} 구간 클릭 시 아래 밸류에이션 차트가 해당 기간으로 이동합니다.">
+                <div class="val-chip-top">
+                    <span class="val-chip-period">${pLabel}</span>
+                    <span class="val-chip-grade-dot ${gradeCls}" title="${gradeText}"></span>
+                </div>
+                <div class="val-chip-winner">
+                    <span class="val-ind-pill ${indCls}">${isActive ? '★ ' : ''}${indText}</span>
+                    <span class="val-chip-score">${scoreText}</span>
+                </div>
+                <div class="val-chip-sub">${gradeText}</div>
+            </button>
+        `;
+    });
+    matrixEl.innerHTML = matrixHtml;
+
+    // 2. 현재 조회구간 상세 분석 산출
+    let activeSliceObj;
+    if (activeRangeOverride && activeRangeOverride.slice) {
+        activeSliceObj = activeRangeOverride;
+    } else if (currentValAlignRange && !currentValAlignRange.isFull && currentValAlignRange.startDate && currentValAlignRange.endDate) {
+        activeSliceObj = sliceWeeklyBandByDateRange(
+            weeklyData,
+            currentValAlignRange.startDate,
+            currentValAlignRange.endDate,
+            currentValAlignRange.months,
+            false
+        );
+    } else {
+        activeSliceObj = sliceWeeklyBandByMonths(weeklyData, currentValAlignActivePeriod);
+    }
+
+    const activeRes = evaluateValuationAlignment(activeSliceObj.slice, currentValAlignMode);
+    const periodText = activeSliceObj.isFull
+        ? `전체 ${activeSliceObj.months}개월`
+        : `최근 ${activeSliceObj.months}개월`;
+    const dateRangeText = (activeRes.startDate && activeRes.endDate)
+        ? `${activeRes.startDate} ~ ${activeRes.endDate}`
+        : '';
+
+    const w = activeRes.winner;
+    const winnerHeadlineHtml = w
+        ? `<span class="val-headline-winner val-ind-pill ${w.colorCls}">★ ${w.fullName} (${formatAlignPrimaryValue(currentValAlignMode, w.primaryVal)})</span>
+           <span class="val-grade-pill ${w.grade.cls}">${w.grade.label}</span>`
+        : `<span class="val-headline-winner val-ind-pill ind-none">산출 불가</span>`;
+
+    const renderMetricCard = (item) => {
+        const isWinner = (activeRes.winnerKey === item.key);
+        const barPct = item.eligible ? calcBarWidthPct(currentValAlignMode, item.primaryVal) : 0;
+        const tags = [];
+        if (isWinner) {
+            tags.push(`<span class="val-tag-winner">★ 1위</span>`);
+        }
+        if (!item.eligible) {
+            tags.push(`<span class="val-tag-muted">${item.excludedReason}</span>`);
+        } else if (item.dpsFixedNote) {
+            tags.push(`<span class="val-tag-muted">구간 DPS 고정</span>`);
+        }
+        if (item.perInversionWarn) {
+            tags.push(`<span class="val-tag-warn">⚠️ PER 역행 (r=${formatCorrValue(item.visRaw)})</span>`);
+        }
+
+        let subMetricsStr = '';
+        if (currentValAlignMode === 'fit') {
+            const r2Str = item.r2 != null ? formatCorrValue(item.r2) : '-';
+            const revStr = item.rev != null ? formatCorrValue(item.rev) : '-';
+            const visLabel = item.key === 'DY' ? '역동행' : '선동행';
+            const visStr = item.visAligned != null ? formatCorrValue(item.visAligned) : '-';
+            subMetricsStr = `설명력 R² <b>${r2Str}</b> · 회귀 <b>${revStr}</b> · ${visLabel} ${visStr}`;
+        } else {
+            const visLabel = item.key === 'DY' ? '주가↔배당률 역동행(-r)' : `주가↔${item.shortName} 상관계수`;
+            const fitRef = item.fitScore != null ? `${item.fitScore.toFixed(1)}점` : '-';
+            subMetricsStr = `${visLabel} · 적합도 참고 <b>${fitRef}</b>`;
+        }
+        if (item.key === 'DY' && item.dyMedian != null) {
+            subMetricsStr += ` · 중앙DY ${round2(item.dyMedian)}%`;
+        }
+
+        const scoreDisplay = item.eligible
+            ? formatAlignPrimaryValue(currentValAlignMode, item.primaryVal)
+            : (item.primaryVal != null ? `${formatAlignPrimaryValue(currentValAlignMode, item.primaryVal)} (참고)` : '제외');
+
+        return `
+            <div class="val-metric-card ${item.colorCls} ${isWinner ? 'is-winner' : ''} ${!item.eligible ? 'is-excluded' : ''}" onclick="scrollToBandCard('${item.cardId}')" title="클릭하면 아래 ${item.fullName} 차트로 이동합니다.">
+                <div class="val-metric-top">
+                    <span class="val-metric-name">${item.fullName} ${tags.join(' ')}</span>
+                    <span class="val-metric-score">${scoreDisplay}</span>
+                </div>
+                <div class="val-metric-bar-track">
+                    <div class="val-metric-bar-fill ${item.eligible ? item.colorCls : 'ind-none'}" style="width:${barPct}%;"></div>
+                </div>
+                <div class="val-metric-sub">
+                    <span>${subMetricsStr}</span>
+                    <span class="val-metric-jump">차트 이동 ↘</span>
+                </div>
+            </div>
+        `;
+    };
+
+    detailEl.innerHTML = `
+        <div class="val-detail-headline">
+            <div class="val-headline-main">
+                <span class="val-headline-period">현재 선택 (${periodText}${dateRangeText ? ' · ' + dateRangeText : ''}) 최적 주지표:</span>
+                ${winnerHeadlineHtml}
+            </div>
+            <span class="val-headline-note">${activeRes.summaryNote}</span>
+        </div>
+        <div class="val-metric-grid">
+            ${renderMetricCard(activeRes.items.PER)}
+            ${renderMetricCard(activeRes.items.PBR)}
+            ${renderMetricCard(activeRes.items.DY)}
+        </div>
+    `;
+
+    // 3. 개별 밴드 카드(10·11·12번) 툴바 배지 및 1위 카드 강조 갱신
+    if (!syncBandPeriods && singleChartIndex == null) {
+        [9, 10, 11].forEach(cIdx => {
+            const ownMonths = currentBandMonths[cIdx] || 'all';
+            const ownSlice = sliceWeeklyBandByMonths(weeklyData, ownMonths);
+            const ownRes = evaluateValuationAlignment(ownSlice.slice, currentValAlignMode);
+            updateIndividualBandCardBadges(ownRes, cIdx);
+        });
+    } else {
+        updateIndividualBandCardBadges(activeRes, singleChartIndex);
+    }
+}
+
+function setValAlignMode(mode) {
+    if (mode !== 'fit' && mode !== 'visual') return;
+    currentValAlignMode = mode;
+    renderValuationAlignPanel();
+}
+
+function selectAlignPeriod(months) {
+    currentValAlignActivePeriod = months;
+    currentValAlignRange = null;
+    lastAlignPresetTrigger = { months, ts: Date.now() };
+    // 상단 통합 패널에서 기간 선택 시 3개 밸류에이션 밴드(및 연동 시 13번)를 즉시 맞춤
+    if (syncBandPeriods) {
+        setBandPeriod(9, months, false);
+    } else {
+        setBandPeriod(9, months, true);
+        setBandPeriod(10, months, true);
+        setBandPeriod(11, months, true);
+        renderValuationAlignPanel();
+    }
+}
+
+function scrollToBandCard(cardId) {
+    const el = document.getElementById(cardId);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    el.classList.remove('band-card-flash');
+    void el.offsetWidth; // reflow to restart animation
+    el.classList.add('band-card-flash');
+}
+
+window.setValAlignMode = setValAlignMode;
+window.selectAlignPeriod = selectAlignPeriod;
+window.scrollToBandCard = scrollToBandCard;
+
+function enrichHistoryDataWithTTM(bandData, ttmData) {
+    if (!bandData || bandData.length === 0) return [];
+    let ttmMap = {};
+    if (ttmData && ttmData.length > 0) {
+        ttmData.forEach(t => {
+            if (t.Year != null && t.Quarter != null) {
+                ttmMap[`${t.Year}_${t.Quarter}`] = t;
+            }
+        });
+    }
+    let fallbackTtm = (ttmData && ttmData.length > 0) ? ttmData[0] : null;
+    return bandData.map(row => {
+        let copy = { ...row };
+        let key = `${copy.Year}_${copy.Quarter}`;
+        let matched = ttmMap[key] || null;
+        if (matched) fallbackTtm = matched;
+        let src = matched || fallbackTtm;
+        if ((copy['매출액'] === undefined || copy['매출액'] === null) && src) {
+            copy['매출액'] = src['매출액'];
+        }
+        if ((copy['영업이익'] === undefined || copy['영업이익'] === null) && src) {
+            copy['영업이익'] = src['영업이익'];
+        }
+        if ((copy['당기순이익'] === undefined || copy['당기순이익'] === null) && src) {
+            copy['당기순이익'] = src['당기순이익'];
+        }
+        if ((copy['이익률'] === undefined || copy['이익률'] === null) && src) {
+            copy['이익률'] = src['이익률'];
+        }
+        if ((copy['당기순이익률'] === undefined || copy['당기순이익률'] === null) && src) {
+            copy['당기순이익률'] = src['당기순이익률'];
+        }
+        return copy;
+    });
+}
+
+function setEpScaleMode(mode) {
+    currentEpScaleMode = mode;
+    let container = document.getElementById('epScaleModeBtns');
+    if (container) {
+        container.querySelectorAll('.btn-period').forEach(btn => {
+            btn.classList.toggle('active', btn.dataset.mode === mode);
+        });
+    }
+    if (typeof window.renderEpHistoryChart === 'function') {
+        let chart = charts[13];
+        let prevStart = 0, prevEnd = 100;
+        if (chart) {
+            let opt = chart.getOption();
+            if (opt && opt.dataZoom && opt.dataZoom[0]) {
+                prevStart = opt.dataZoom[0].start;
+                prevEnd = opt.dataZoom[0].end;
+            }
+        }
+        window.renderEpHistoryChart(prevStart, prevEnd);
+        if (typeof window.updateBandChart === 'function') {
+            window.updateBandChart(13);
+        }
+    }
+}
+window.setEpScaleMode = setEpScaleMode;
 
 function toggleSyncBands(checked) {
     syncBandPeriods = checked;
@@ -108,13 +794,20 @@ function toggleSyncBands(checked) {
     if (syncCb) syncCb.checked = checked;
     if (syncBandPeriods) {
         let perMonths = currentBandMonths[9] || 'all';
+        currentValAlignActivePeriod = perMonths;
+        currentValAlignRange = null;
+        lastAlignPresetTrigger = { months: perMonths, ts: Date.now() };
         setBandPeriod(10, perMonths, true);
         setBandPeriod(11, perMonths, true);
+        setBandPeriod(13, perMonths, true);
+        renderValuationAlignPanel();
     }
 }
 
 function setBandPeriod(chartIndex, months, fromSync = false) {
-    let bandData = window.currentBandData;
+    let bandData = (chartIndex === 13 && window.currentHistoryData && window.currentHistoryData.length > 0)
+        ? window.currentHistoryData
+        : window.currentBandData;
     if (!bandData || bandData.length === 0) return;
     
     currentBandMonths[chartIndex] = months;
@@ -174,9 +867,19 @@ function setBandPeriod(chartIndex, months, fromSync = false) {
     let actualEnd = bandData[endIdx].date || bandData[endIdx].Year;
     updateBandPeriodUI(chartIndex, effectiveMonths, actualStart, actualEnd, isFull);
     
-    // 동기화 처리 (9, 10, 11번 밴드)
+    // 밸류에이션 밴드 방향성 진단 패널 및 개별 카드 배지 실시간 동기화
+    if (!fromSync) {
+        let resolvedPeriod = isFull ? 'all' : effectiveMonths;
+        lastAlignPresetTrigger = { months: resolvedPeriod, ts: Date.now() };
+        currentValAlignActivePeriod = resolvedPeriod;
+        currentValAlignRange = null;
+        let singleIdx = (!syncBandPeriods && (chartIndex === 9 || chartIndex === 10 || chartIndex === 11)) ? chartIndex : null;
+        renderValuationAlignPanel(null, singleIdx);
+    }
+
+    // 동기화 처리 (9, 10, 11, 13번 밸류에이션 차트)
     if (syncBandPeriods && !fromSync) {
-        [9, 10, 11].forEach(targetIndex => {
+        [9, 10, 11, 13].forEach(targetIndex => {
             if (targetIndex !== chartIndex) {
                 setBandPeriod(targetIndex, months, true);
             }
@@ -185,7 +888,9 @@ function setBandPeriod(chartIndex, months, fromSync = false) {
 }
 
 function applyCustomMonths(chartIndex) {
-    let inputId = chartIndex === 9 ? 'perMonthsInput' : (chartIndex === 10 ? 'pbrMonthsInput' : 'dyMonthsInput');
+    let inputId = chartIndex === 9 ? 'perMonthsInput'
+        : (chartIndex === 10 ? 'pbrMonthsInput'
+        : (chartIndex === 11 ? 'dyMonthsInput' : 'epMonthsInput'));
     let input = document.getElementById(inputId);
     if (!input || !input.value) return;
     let val = parseInt(input.value.trim());
@@ -197,7 +902,9 @@ function applyCustomMonths(chartIndex) {
 }
 
 function updateBandPeriodUI(chartIndex, effectiveMonths, startDateStr, endDateStr, isFull) {
-    let prefix = chartIndex === 9 ? 'per' : (chartIndex === 10 ? 'pbr' : 'dy');
+    let prefix = chartIndex === 9 ? 'per'
+        : (chartIndex === 10 ? 'pbr'
+        : (chartIndex === 11 ? 'dy' : 'ep'));
     let badge = document.getElementById(`${prefix}PeriodBadge`);
     let input = document.getElementById(`${prefix}MonthsInput`);
     let presetContainer = document.getElementById(`${prefix}PresetBtns`);
@@ -584,11 +1291,11 @@ function updateKpiSummaryStrip(data) {
 }
 
 document.addEventListener("DOMContentLoaded", () => {
-    // 13개 차트 초기화 (다크모드 테마 적용)
+    // 14개 차트 초기화 (다크모드 테마 적용)
     const chartIdList = [
         'chart1', 'chart2', 'chart3', 'chart4', 'chart5',
         'chart6', 'chart7', 'chart8', 'chart9', 'chart10',
-        'chart11', 'chart12', 'chart5_1'
+        'chart11', 'chart12', 'chart5_1', 'chart13'
     ];
     
     chartIdList.forEach((id, idx) => {
@@ -698,7 +1405,9 @@ async function searchData(corpName, startYear, endYear, forceRefresh = false) {
         }
 
         // 종목 전환 시 밴드 기간 및 배당 시뮬레이션 상태 초기화
-        currentBandMonths = { 9: 'all', 10: 'all', 11: 'all' };
+        currentBandMonths = { 9: 'all', 10: 'all', 11: 'all', 13: 'all' };
+        currentValAlignActivePeriod = 'all';
+        currentValAlignRange = null;
         updateKpiSummaryStrip(data);
         
         renderCharts(currentMode === 'TTM' ? data.ttm_data : data.annual_data);
@@ -927,11 +1636,18 @@ function renderCharts(viewData) {
         let useAnnualBand = (currentMode === 'Annual' && globalChartData.annual_band_data && globalChartData.annual_band_data.length > 0);
         let bandData = useAnnualBand ? globalChartData.annual_band_data : globalChartData.band_data;
         window.currentBandData = bandData;
+        // 밸류에이션 방향성 진단용 원본 주봉(TTM) 데이터 보존 (배당 시뮬레이션·연간 토글 오염 차단)
+        window.cleanWeeklyBandData = JSON.parse(JSON.stringify(globalChartData.band_data));
+
+        // 13번 차트용 히스토리 데이터는 항상 주봉주가 + TTM(연환산) 실적 시계열(2016~최신)을 유지
+        let historyData = enrichHistoryDataWithTTM(globalChartData.band_data, globalChartData.ttm_data);
+        window.currentHistoryData = historyData;
 
         // 툴바 표시 및 타이틀에 기업명(종목코드) 반영
         let perToolbar = document.getElementById('perBandToolbar');
         let pbrToolbar = document.getElementById('pbrBandToolbar');
         let dyToolbar = document.getElementById('dyBandToolbar');
+        let epToolbar = document.getElementById('epHistoryToolbar');
         if (perToolbar) {
             perToolbar.style.display = 'flex';
             const t = perToolbar.querySelector('.band-toolbar-title');
@@ -946,6 +1662,11 @@ function renderCharts(viewData) {
             dyToolbar.style.display = 'flex';
             const t = dyToolbar.querySelector('.band-toolbar-title');
             if (t) t.textContent = withCorpTag('12. 주가배당수익률 (Dividend Yield) 밴드');
+        }
+        if (epToolbar) {
+            epToolbar.style.display = 'flex';
+            const t = epToolbar.querySelector('.band-toolbar-title');
+            if (t) t.textContent = withCorpTag('13. 실적&주가 히스토리 (TTM)');
         }
         
         let bandXAxis = bandData.map(d => d.date || d.Year);
@@ -1133,6 +1854,343 @@ function renderCharts(viewData) {
                 }
             ]
         });
+
+        // 13. 실적(TTM) & 주봉주가 히스토리 상관관계 분석 차트
+        const formatExactMoney = (val) => {
+            if (val == null || isNaN(val)) return '-';
+            const abs = Math.abs(val);
+            if (abs >= 1e12) return (val / 1e12).toFixed(2) + '조원';
+            if (abs >= 1e8) return Math.round(val / 1e8).toLocaleString() + '억원';
+            if (abs >= 1e4) return Math.round(val / 1e4).toLocaleString() + '만원';
+            return Math.round(val).toLocaleString() + '원';
+        };
+
+        const computeEpCorrelations = (slicedList) => {
+            const pricesArr = slicedList.map(d => d['price']);
+            const rRev = calcPearsonCorrelation(slicedList.map(d => d['매출액']), pricesArr);
+            const rOp = calcPearsonCorrelation(slicedList.map(d => d['영업이익']), pricesArr);
+            const rNi = calcPearsonCorrelation(slicedList.map(d => d['당기순이익']), pricesArr);
+
+            const candidates = [
+                { key: '매출액', label: '매출액', r: rRev, color: '#38bdf8' },
+                { key: '영업이익', label: '영업이익', r: rOp, color: '#f59e0b' },
+                { key: '당기순이익', label: '당기순이익', r: rNi, color: '#c084fc' }
+            ].filter(c => c.r != null && !isNaN(c.r));
+
+            let best = null;
+            if (candidates.length > 0) {
+                candidates.sort((a, b) => b.r - a.r);
+                best = candidates[0];
+            }
+            return { rRev, rOp, rNi, best };
+        };
+
+        const renderEpCorrBadgesDOM = (corrObj) => {
+            const badgeBox = document.getElementById('epCorrBadges');
+            if (!badgeBox) return;
+            const { rRev, rOp, rNi, best } = corrObj;
+            const isBest = (k) => best && best.key === k;
+
+            badgeBox.innerHTML = `
+                <span class="corr-badge ${isBest('매출액') ? 'dominant' : ''}" title="조회구간 내 TTM 매출액과 주봉주가의 피어슨 상관계수(r)">
+                    <span class="corr-dot" style="background:#38bdf8;"></span>매출↔주가 r=${formatCorrValue(rRev)}
+                </span>
+                <span class="corr-badge ${isBest('영업이익') ? 'dominant' : ''}" title="조회구간 내 TTM 영업이익과 주봉주가의 피어슨 상관계수(r)">
+                    <span class="corr-dot" style="background:#f59e0b;"></span>영업이익↔주가 r=${formatCorrValue(rOp)}
+                </span>
+                <span class="corr-badge ${isBest('당기순이익') ? 'dominant' : ''}" title="조회구간 내 TTM 당기순이익과 주봉주가의 피어슨 상관계수(r)">
+                    <span class="corr-dot" style="background:#c084fc;"></span>순이익↔주가 r=${formatCorrValue(rNi)}
+                </span>
+                ${best ? `<span class="corr-badge corr-summary-tag">핵심동조: ${best.label} (${describeCorrStrength(best.r)})</span>` : ''}
+            `;
+        };
+
+        const buildNormalizedSeries = (fullList, key, sIdx, eIdx) => {
+            let sub = fullList.slice(sIdx, eIdx + 1).map(d => d[key]).filter(v => v != null && typeof v === 'number' && isFinite(v));
+            if (sub.length === 0) return fullList.map(() => null);
+            let minV = Math.min(...sub);
+            let maxV = Math.max(...sub);
+            if (maxV === minV) return fullList.map(d => (d[key] != null && isFinite(d[key])) ? 50 : null);
+            return fullList.map(d => {
+                let v = d[key];
+                if (v == null || typeof v !== 'number' || !isFinite(v)) return null;
+                return round2(((v - minV) / (maxV - minV)) * 100);
+            });
+        };
+
+        window.currentEpCorr = computeEpCorrelations(historyData);
+        renderEpCorrBadgesDOM(window.currentEpCorr);
+
+        window.renderEpHistoryChart = (zoomStart = 0, zoomEnd = 100) => {
+            let hData = window.currentHistoryData || [];
+            if (hData.length === 0 || !charts[13]) return;
+
+            let sIdx = Math.max(0, Math.floor(hData.length * zoomStart / 100));
+            let eIdx = Math.min(hData.length - 1, Math.ceil(hData.length * zoomEnd / 100) - 1);
+            if (eIdx < sIdx) eIdx = hData.length - 1;
+
+            let sliced = hData.slice(sIdx, eIdx + 1);
+            let corr = computeEpCorrelations(sliced);
+            window.currentEpCorr = corr;
+            renderEpCorrBadgesDOM(corr);
+
+            let hXAxis = hData.map(d => d.date || `${d.Year}.${d.Quarter}`);
+            let latestP = hData[hData.length - 1]['price'];
+            let latestPFormatted = latestP ? Math.round(latestP).toLocaleString() : '-';
+
+            let modeLabel = currentEpScaleMode === 'multi'
+                ? '다중축 흐름비교'
+                : (currentEpScaleMode === 'single' ? '실적통합축 절대규모' : '0~100% 정규화 상관비교');
+            let corrTitleText = corr.best
+                ? `주도지표: ${corr.best.label}(r=${formatCorrValue(corr.best.r)})`
+                : `상관계수 산출`;
+
+            let yAxisConfig;
+            let revData, opData, niData, priceData;
+            let revAxisIdx, opAxisIdx, niAxisIdx, priceAxisIdx;
+
+            if (currentEpScaleMode === 'norm') {
+                yAxisConfig = [
+                    { type: 'value', name: '구간 내 상대위치(%)', min: 0, max: 100, axisLabel: { formatter: '{value}%' } },
+                    { type: 'value', show: false, axisPointer: { show: false } },
+                    { type: 'value', show: false, axisPointer: { show: false } }
+                ];
+                revData = buildNormalizedSeries(hData, '매출액', sIdx, eIdx);
+                opData = buildNormalizedSeries(hData, '영업이익', sIdx, eIdx);
+                niData = buildNormalizedSeries(hData, '당기순이익', sIdx, eIdx);
+                priceData = buildNormalizedSeries(hData, 'price', sIdx, eIdx);
+                revAxisIdx = 0; opAxisIdx = 0; niAxisIdx = 0; priceAxisIdx = 0;
+            } else if (currentEpScaleMode === 'single') {
+                yAxisConfig = [
+                    { type: 'value', name: '실적(TTM, 원)', axisLabel: { formatter: yAxisFormatter }, scale: true },
+                    { type: 'value', name: '주봉주가(원)', scale: true, splitLine: { show: false }, axisLabel: { formatter: (v) => v != null ? Number(v).toLocaleString() + '원' : '' } },
+                    { type: 'value', show: false, scale: true, axisPointer: { show: false } }
+                ];
+                revData = hData.map(d => d['매출액']);
+                opData = hData.map(d => d['영업이익']);
+                niData = hData.map(d => d['당기순이익']);
+                priceData = hData.map(d => d['price']);
+                revAxisIdx = 0; opAxisIdx = 0; niAxisIdx = 0; priceAxisIdx = 1;
+            } else {
+                // 'multi' (기본: 영업이익/당기순이익 좌측축, 주봉주가 우측축, 매출액은 독립 스케일 배경 영역으로 이익 라인 압축 방지)
+                yAxisConfig = [
+                    { type: 'value', name: '이익(영업·순이익)', axisLabel: { formatter: yAxisFormatter }, scale: true },
+                    { type: 'value', name: '주봉주가(원)', scale: true, splitLine: { show: false }, axisLabel: { formatter: (v) => v != null ? Number(v).toLocaleString() + '원' : '' } },
+                    { type: 'value', name: '매출액(TTM)', show: false, scale: true, axisPointer: { show: false } }
+                ];
+                revData = hData.map(d => d['매출액']);
+                opData = hData.map(d => d['영업이익']);
+                niData = hData.map(d => d['당기순이익']);
+                priceData = hData.map(d => d['price']);
+                revAxisIdx = 2; opAxisIdx = 0; niAxisIdx = 0; priceAxisIdx = 1;
+            }
+
+            applyOption(13, `13. 실적(TTM) & 주봉주가 히스토리 [${modeLabel} | ${corrTitleText}] (현재 주가: ${latestPFormatted}원)`, {
+                xAxis: { type: 'category', data: hXAxis },
+                yAxis: yAxisConfig,
+                dataZoom: [
+                    { type: 'inside', start: zoomStart, end: zoomEnd },
+                    { type: 'slider', start: zoomStart, end: zoomEnd, bottom: '2%' }
+                ],
+                tooltip: {
+                    trigger: 'axis',
+                    axisPointer: {
+                        type: 'line',
+                        lineStyle: { color: '#94a3b8', width: 1, type: 'dashed' },
+                        label: { show: false }
+                    },
+                    formatter: function(params) {
+                        if (!params || params.length === 0) return '';
+                        let idx = params[0].dataIndex;
+                        let item = (window.currentHistoryData && window.currentHistoryData[idx]) ? window.currentHistoryData[idx] : null;
+                        if (!item) return '';
+
+                        let qTag = (item.Year && item.Quarter) ? `${item.Year}.${item.Quarter} TTM` : 'TTM';
+                        let html = `<div style="font-weight:700; margin-bottom:6px; border-bottom:1px solid #475569; padding-bottom:4px;">📅 ${item.date || params[0].axisValue} <span style="color:#38bdf8; font-size:0.82rem;">(반영실적: ${qTag})</span></div>`;
+
+                        params.forEach(p => {
+                            let sName = p.seriesName;
+                            let dot = p.marker;
+                            let lineStr = '';
+                            let normSuffix = (currentEpScaleMode === 'norm' && p.value != null && !isNaN(p.value))
+                                ? ` <span style="color:#94a3b8; font-size:0.8rem;">[구간위치: ${p.value}%]</span>`
+                                : '';
+
+                            if (sName === '매출액 (TTM)') {
+                                lineStr = `<b>${formatExactMoney(item['매출액'])}</b>${normSuffix}`;
+                            } else if (sName === '영업이익 (TTM)') {
+                                let opm = (item['이익률'] != null && !isNaN(item['이익률']))
+                                    ? ` (이익률 ${round2(item['이익률'])}%)`
+                                    : (item['매출액'] > 0 && item['영업이익'] != null ? ` (이익률 ${round2((item['영업이익'] / item['매출액']) * 100)}%)` : '');
+                                lineStr = `<b>${formatExactMoney(item['영업이익'])}</b><span style="color:#cbd5e1; font-size:0.82rem;">${opm}</span>${normSuffix}`;
+                            } else if (sName === '당기순이익 (TTM)') {
+                                let nim = (item['당기순이익률'] != null && !isNaN(item['당기순이익률']))
+                                    ? ` (순이익률 ${round2(item['당기순이익률'])}%)`
+                                    : (item['매출액'] > 0 && item['당기순이익'] != null ? ` (순이익률 ${round2((item['당기순이익'] / item['매출액']) * 100)}%)` : '');
+                                lineStr = `<b>${formatExactMoney(item['당기순이익'])}</b><span style="color:#cbd5e1; font-size:0.82rem;">${nim}</span>${normSuffix}`;
+                            } else if (sName === '주봉주가') {
+                                lineStr = `<b style="color:#4ade80;">${priceFormatter(item['price'])}</b>${normSuffix}`;
+                            } else {
+                                lineStr = `<b>${p.value != null ? p.value : '-'}</b>`;
+                            }
+                            html += `<div style="display:flex; justify-content:space-between; gap:16px; margin:3px 0;"><span>${dot}${sName}</span><span>${lineStr}</span></div>`;
+                        });
+
+                        let c = window.currentEpCorr;
+                        if (c) {
+                            html += `<div style="margin-top:6px; padding-top:5px; border-top:1px dashed #475569; font-size:0.79rem; color:#93c5fd;">📊 조회구간 주가 상관계수(r): 매출 <b>${formatCorrValue(c.rRev)}</b> | 영업이익 <b>${formatCorrValue(c.rOp)}</b> | 순이익 <b>${formatCorrValue(c.rNi)}</b></div>`;
+                        }
+                        return html;
+                    }
+                },
+                series: [
+                    {
+                        name: '매출액 (TTM)',
+                        type: 'line',
+                        yAxisIndex: revAxisIdx,
+                        step: false,
+                        data: revData,
+                        lineStyle: { color: '#38bdf8', width: 2 },
+                        itemStyle: { color: '#38bdf8' },
+                        areaStyle: { color: '#38bdf8', opacity: currentEpScaleMode === 'norm' ? 0.04 : 0.12 },
+                        symbol: 'none'
+                    },
+                    {
+                        name: '영업이익 (TTM)',
+                        type: 'line',
+                        yAxisIndex: opAxisIdx,
+                        step: false,
+                        data: opData,
+                        lineStyle: { color: '#f59e0b', width: 2.8 },
+                        itemStyle: { color: '#f59e0b' },
+                        symbol: 'none'
+                    },
+                    {
+                        name: '당기순이익 (TTM)',
+                        type: 'line',
+                        yAxisIndex: niAxisIdx,
+                        step: false,
+                        data: niData,
+                        lineStyle: { color: '#c084fc', width: 2.2, type: 'dashed' },
+                        itemStyle: { color: '#c084fc' },
+                        symbol: 'none'
+                    },
+                    {
+                        name: '주봉주가',
+                        type: 'line',
+                        yAxisIndex: priceAxisIdx,
+                        data: priceData,
+                        lineStyle: { color: '#00ff00', width: 2.3 },
+                        itemStyle: { color: '#00ff00' },
+                        symbol: 'none'
+                    }
+                ]
+            });
+        };
+
+        window.renderEpHistoryChart(0, 100);
+
+        const updateHistoryChart = () => {
+            let chart = charts[13];
+            if (!chart) return;
+            let hData = window.currentHistoryData;
+            if (!hData || hData.length === 0) return;
+
+            setTimeout(() => {
+                let opt = chart.getOption();
+                let startPercent = 0;
+                let endPercent = 100;
+                let startIdx = 0;
+                let endIdx = hData.length - 1;
+
+                if (opt.dataZoom && opt.dataZoom[0]) {
+                    startPercent = opt.dataZoom[0].start;
+                    endPercent = opt.dataZoom[0].end;
+                    startIdx = Math.floor(hData.length * startPercent / 100);
+                    endIdx = Math.ceil(hData.length * endPercent / 100) - 1;
+                    if (startIdx < 0) startIdx = 0;
+                    if (endIdx >= hData.length) endIdx = hData.length - 1;
+                }
+
+                let sliced = hData.slice(startIdx, endIdx + 1);
+                let corr = computeEpCorrelations(sliced);
+                window.currentEpCorr = corr;
+                renderEpCorrBadgesDOM(corr);
+
+                let firstDate = new Date(hData[0].date || `${hData[0].Year}-01-01`);
+                let lastDate = new Date(hData[hData.length - 1].date || `${hData[hData.length - 1].Year}-12-31`);
+                let totalMonths = Math.max(1, Math.round((lastDate - firstDate) / (1000 * 60 * 60 * 24 * 30.4375)));
+
+                let sDate = new Date(hData[startIdx].date || `${hData[startIdx].Year}-01-01`);
+                let eDate = new Date(hData[endIdx].date || `${hData[endIdx].Year}-12-31`);
+                let curMonths = Math.max(1, Math.round((eDate - sDate) / (1000 * 60 * 60 * 24 * 30.4375)));
+                let isFull = (startIdx === 0 && endIdx >= hData.length - 1);
+
+                let sStr = hData[startIdx].date || hData[startIdx].Year;
+                let eStr = hData[endIdx].date || hData[endIdx].Year;
+
+                updateBandPeriodUI(13, isFull ? totalMonths : curMonths, sStr, eStr, isFull);
+                currentBandMonths[13] = isFull ? 'all' : curMonths;
+
+                let latestP = hData[hData.length - 1]['price'];
+                let latestPFormatted = latestP ? Math.round(latestP).toLocaleString() : '-';
+                let modeLabel = currentEpScaleMode === 'multi'
+                    ? '다중축 흐름비교'
+                    : (currentEpScaleMode === 'single' ? '실적통합축 절대규모' : '0~100% 정규화 상관비교');
+                let corrTitleText = corr.best
+                    ? `주도지표: ${corr.best.label}(r=${formatCorrValue(corr.best.r)})`
+                    : `상관계수 산출`;
+
+                let seriesUpdate = [];
+                if (currentEpScaleMode === 'norm') {
+                    seriesUpdate = [
+                        { data: buildNormalizedSeries(hData, '매출액', startIdx, endIdx) },
+                        { data: buildNormalizedSeries(hData, '영업이익', startIdx, endIdx) },
+                        { data: buildNormalizedSeries(hData, '당기순이익', startIdx, endIdx) },
+                        { data: buildNormalizedSeries(hData, 'price', startIdx, endIdx) }
+                    ];
+                }
+
+                chart.setOption({
+                    title: {
+                        text: withCorpTag(`13. 실적(TTM) & 주봉주가 히스토리 [${modeLabel} | ${corrTitleText}] (현재 주가: ${latestPFormatted}원)`),
+                        left: 'center',
+                        top: 0,
+                        triggerEvent: true
+                    },
+                    ...(seriesUpdate.length > 0 ? { series: seriesUpdate } : {})
+                });
+
+                if (syncBandPeriods && !isSyncingZoom) {
+                    if ((Date.now() - lastAlignPresetTrigger.ts) >= 250) {
+                        currentValAlignActivePeriod = isFull ? 'all' : curMonths;
+                        currentValAlignRange = {
+                            startDate: sStr,
+                            endDate: eStr,
+                            months: isFull ? totalMonths : curMonths,
+                            isFull
+                        };
+                        renderValuationAlignPanel();
+                    }
+                    [9, 10, 11].forEach(targetIndex => {
+                        let targetChart = charts[targetIndex];
+                        if (targetChart && opt.dataZoom && opt.dataZoom[0]) {
+                            isSyncingZoom = true;
+                            targetChart.setOption({
+                                dataZoom: [
+                                    { type: 'inside', start: startPercent, end: endPercent },
+                                    { type: 'slider', start: startPercent, end: endPercent }
+                                ]
+                            });
+                            let targetKey = targetIndex === 9 ? 'PER' : (targetIndex === 10 ? 'PBR' : '배당수익률');
+                            let targetPrefix = targetIndex === 9 ? '10. 주가수익비율 (PER) 밴드' : (targetIndex === 10 ? '11. 주가순자산비율 (PBR) 밴드' : '12. 주가배당수익률 (Dividend Yield) 밴드');
+                            updateBands(targetIndex, targetKey, targetPrefix);
+                        }
+                    });
+                    setTimeout(() => { isSyncingZoom = false; }, 80);
+                }
+            }, 50);
+        };
         
         // --- 동적 줌(Zoom) 시 밴드 재계산 및 기간 표시 연동 ---
         const updateBands = (chartIndex, key, titlePrefix) => {
@@ -1173,6 +2231,19 @@ function renderCharts(viewData) {
                 
                 updateBandPeriodUI(chartIndex, isFull ? totalMonths : curMonths, sStr, eStr, isFull);
                 currentBandMonths[chartIndex] = isFull ? 'all' : curMonths;
+
+                // 수동 슬라이더 줌 조작 시 밸류에이션 방향성 진단 패널 실시간 연동
+                if (!isSyncingZoom && (Date.now() - lastAlignPresetTrigger.ts) >= 250) {
+                    currentValAlignActivePeriod = isFull ? 'all' : curMonths;
+                    currentValAlignRange = {
+                        startDate: sStr,
+                        endDate: eStr,
+                        months: isFull ? totalMonths : curMonths,
+                        isFull
+                    };
+                    let singleIdx = syncBandPeriods ? null : chartIndex;
+                    renderValuationAlignPanel(null, singleIdx);
+                }
                 
                 if (allVals.length > 0) {
                     vals.sort((a,b) => a - b);
@@ -1219,9 +2290,9 @@ function renderCharts(viewData) {
                     });
                 }
 
-                // 슬라이더 조작 시 PER/PBR/배당수익률 전체 동기화
+                // 슬라이더 조작 시 PER/PBR/배당수익률/실적&주가히스토리 전체 동기화
                 if (syncBandPeriods && !isSyncingZoom) {
-                    [9, 10, 11].forEach(targetIndex => {
+                    [9, 10, 11, 13].forEach(targetIndex => {
                         if (targetIndex !== chartIndex) {
                             let targetChart = charts[targetIndex];
                             if (targetChart && opt.dataZoom && opt.dataZoom[0]) {
@@ -1232,9 +2303,13 @@ function renderCharts(viewData) {
                                         { type: 'slider', start: opt.dataZoom[0].start, end: opt.dataZoom[0].end }
                                     ]
                                 });
-                                let targetKey = targetIndex === 9 ? 'PER' : (targetIndex === 10 ? 'PBR' : '배당수익률');
-                                let targetPrefix = targetIndex === 9 ? '10. 주가수익비율 (PER) 밴드' : (targetIndex === 10 ? '11. 주가순자산비율 (PBR) 밴드' : '12. 주가배당수익률 (Dividend Yield) 밴드');
-                                updateBands(targetIndex, targetKey, targetPrefix);
+                                if (targetIndex === 13) {
+                                    updateHistoryChart();
+                                } else {
+                                    let targetKey = targetIndex === 9 ? 'PER' : (targetIndex === 10 ? 'PBR' : '배당수익률');
+                                    let targetPrefix = targetIndex === 9 ? '10. 주가수익비율 (PER) 밴드' : (targetIndex === 10 ? '11. 주가순자산비율 (PBR) 밴드' : '12. 주가배당수익률 (Dividend Yield) 밴드');
+                                    updateBands(targetIndex, targetKey, targetPrefix);
+                                }
                             }
                         }
                     });
@@ -1247,6 +2322,7 @@ function renderCharts(viewData) {
             if (chartIndex === 9) updateBands(9, 'PER', '10. 주가수익비율 (PER) 밴드');
             else if (chartIndex === 10) updateBands(10, 'PBR', '11. 주가순자산비율 (PBR) 밴드');
             else if (chartIndex === 11) updateBands(11, '배당수익률', '12. 주가배당수익률 (Dividend Yield) 밴드');
+            else if (chartIndex === 13) updateHistoryChart();
         };
 
         charts[9].off('dataZoom');
@@ -1255,21 +2331,37 @@ function renderCharts(viewData) {
         charts[10].on('dataZoom', () => updateBands(10, 'PBR', '11. 주가순자산비율 (PBR) 밴드'));
         charts[11].off('dataZoom');
         charts[11].on('dataZoom', () => updateBands(11, '배당수익률', '12. 주가배당수익률 (Dividend Yield) 밴드'));
+        if (charts[13]) {
+            charts[13].off('dataZoom');
+            charts[13].on('dataZoom', () => updateHistoryChart());
+        }
 
         // 초기 기간 반영
         let initialPeriod = currentBandMonths[9] || 'all';
+        lastAlignPresetTrigger = { months: initialPeriod, ts: Date.now() };
+        currentValAlignActivePeriod = initialPeriod;
+        currentValAlignRange = null;
         setBandPeriod(9, initialPeriod, true);
         setBandPeriod(10, initialPeriod, true);
         setBandPeriod(11, initialPeriod, true);
+        setBandPeriod(13, initialPeriod, true);
+        renderValuationAlignPanel();
 
     } else {
         // 과거 캐시 등 밴드 데이터가 없을 경우 Fallback
+        window.cleanWeeklyBandData = [];
+        let valAlignPanel = document.getElementById('valAlignPanel');
+        if (valAlignPanel) valAlignPanel.style.display = 'none';
+        updateIndividualBandCardBadges(null);
+
         let perToolbar = document.getElementById('perBandToolbar');
         let pbrToolbar = document.getElementById('pbrBandToolbar');
         let dyToolbar = document.getElementById('dyBandToolbar');
+        let epToolbar = document.getElementById('epHistoryToolbar');
         if (perToolbar) perToolbar.style.display = 'none';
         if (pbrToolbar) pbrToolbar.style.display = 'none';
         if (dyToolbar) dyToolbar.style.display = 'none';
+        if (epToolbar) epToolbar.style.display = 'none';
 
         applyOption(9, '10. 주가수익비율 (PER) 밴드', {
             xAxis: { type: 'category', data: xAxisData },
@@ -1290,6 +2382,21 @@ function renderCharts(viewData) {
             yAxis: { type: 'value', name: '배당수익률(%)', scale: true },
             series: [
                 { name: '배당수익률', type: 'line', data: viewData.map(d => round2(d['배당수익률'])), areaStyle: { opacity: 0.2 }, tooltip: { valueFormatter: pctFormatter } }
+            ]
+        });
+        let ttmFallback = (globalChartData && globalChartData.ttm_data && globalChartData.ttm_data.length > 0) ? globalChartData.ttm_data : viewData;
+        let ttmFallbackX = ttmFallback.map(d => d.Year + (d.Quarter ? '.' + d.Quarter : ''));
+        applyOption(13, '13. 실적(TTM) & 주가 히스토리', {
+            xAxis: { type: 'category', data: ttmFallbackX },
+            yAxis: [
+                { type: 'value', name: '실적(원)', axisLabel: { formatter: yAxisFormatter }, scale: true },
+                { type: 'value', name: '주가(원)', scale: true, splitLine: { show: false } }
+            ],
+            series: [
+                { name: '매출액 (TTM)', type: 'line', data: ttmFallback.map(d => d['매출액']) },
+                { name: '영업이익 (TTM)', type: 'line', data: ttmFallback.map(d => d['영업이익']) },
+                { name: '당기순이익 (TTM)', type: 'line', data: ttmFallback.map(d => d['당기순이익']) },
+                { name: '주봉주가', type: 'line', yAxisIndex: 1, data: ttmFallback.map(d => d['주가']) }
             ]
         });
     }
