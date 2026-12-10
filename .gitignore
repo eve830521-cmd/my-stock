@@ -4,5 +4,7 @@ venv/
 env/
 .env
 my-list/
+index-data/
+remote_reports/
 *.xlsx
 .DS_Store

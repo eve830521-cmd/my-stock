@@ -12,6 +12,8 @@ import pandas as pd
 import openpyxl
 from database import search_corp, suggest_corps, format_corp_display
 from data_processor import compile_company_data
+from index_provider import load_index_registry
+from index_processor import build_all_indices_summary, build_index_payload
 
 app = FastAPI()
 
@@ -30,6 +32,13 @@ app.mount("/static", StaticFiles(directory="static"), name="static")
 @app.get("/")
 def read_root():
     return FileResponse("static/index.html")
+
+
+@app.get("/favicon.ico", include_in_schema=False)
+def favicon():
+    if os.path.exists("my_stock_icon.ico"):
+        return FileResponse("my_stock_icon.ico")
+    raise HTTPException(status_code=404)
 
 
 @app.get("/suggest")
@@ -327,3 +336,46 @@ def export_dcf_excel(params: DCFParams):
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{encoded_filename}"},
     )
+
+
+# ============================================================================
+# 글로벌 지수 밸류에이션 API (기존 개별종목 파이프라인과 완전 분리)
+# ============================================================================
+def _parse_index_months(months: str):
+    s = str(months).strip().lower()
+    if s in ("all", "전체", "0"):
+        return "all"
+    try:
+        v = int(s)
+        return v if v > 0 else "all"
+    except ValueError:
+        return 120
+
+
+@app.get("/api/indices/registry")
+def get_index_registry():
+    """등록된 글로벌 지수 목록 및 플러그인 설정 반환"""
+    try:
+        return load_index_registry()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/indices/summary")
+def get_indices_summary(months: str = Query("120"), refresh: bool = False):
+    """3대 지수(및 확장 지수) 통합 고평가/저평가 스코어카드 요약 반환"""
+    try:
+        return build_all_indices_summary(months=_parse_index_months(months), refresh=refresh)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/indices/{index_key}")
+def get_index_detail(index_key: str, months: str = Query("120"), refresh: bool = False):
+    """특정 지수의 주봉 시계열·밴드 통계·방향성 진단·Forward 스냅샷 반환"""
+    try:
+        return build_index_payload(index_key, months=_parse_index_months(months), refresh=refresh)
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=str(e))

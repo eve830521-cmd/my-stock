@@ -1,0 +1,103 @@
+{
+  "version": "1.0",
+  "default_months": 120,
+  "preset_months": [12, 36, 60, 120, "all"],
+  "indices": [
+    {
+      "key": "kospi200",
+      "name": "코스피 200",
+      "english_name": "KOSPI 200",
+      "market": "KR",
+      "flag": "KR",
+      "unit": "pt",
+      "price_tickers": {
+        "fdr": "KS200",
+        "yahoo": "^KS200"
+      },
+      "krx_index_code": "1028",
+      "ecos_rate": {
+        "stat_code": "817Y002",
+        "item_code": "010210000"
+      },
+      "fred_rate_series": "IRLTLT01KRM156N",
+      "fred_real_rate_series": null,
+      "worldperatio_url": "https://worldperatio.com/area/south-korea/",
+      "wsj_name": null,
+      "siblis_url": null,
+      "shiller_enabled": false,
+      "charts": ["PER", "PBR", "DY", "ERP"],
+      "align_metrics": ["PER", "PBR", "DY", "ERP"],
+      "score_weights": {
+        "PBR": 0.35,
+        "ERP": 0.25,
+        "PER": 0.25,
+        "DY": 0.15
+      },
+      "min_dy_for_align": 1.5,
+      "rate_label": "한국 국고채 10년물",
+      "description": "한국 유가증권시장 대표 200대 대형주 지수 (시클리컬 비중이 높아 PBR 및 일드갭 중심 평가)"
+    },
+    {
+      "key": "sp500",
+      "name": "S&P 500",
+      "english_name": "S&P 500",
+      "market": "US",
+      "flag": "US",
+      "unit": "pt",
+      "price_tickers": {
+        "fdr": "^GSPC",
+        "yahoo": "^GSPC"
+      },
+      "krx_index_code": null,
+      "ecos_rate": null,
+      "fred_rate_series": "DGS10",
+      "fred_real_rate_series": "DFII10",
+      "worldperatio_url": "https://worldperatio.com/index/sp-500/",
+      "wsj_name": "S&P 500 Index",
+      "siblis_url": null,
+      "shiller_enabled": true,
+      "charts": ["PER", "CAPE", "DY", "ERP", "ECY"],
+      "align_metrics": ["PER", "CAPE", "DY", "ERP"],
+      "score_weights": {
+        "ERP": 0.35,
+        "CAPE": 0.30,
+        "PER": 0.25,
+        "DY": 0.10
+      },
+      "min_dy_for_align": 1.5,
+      "rate_label": "미국 국채 10년물",
+      "description": "미국 대형주 500개 대표 지수 (PER·Shiller CAPE·금리 대비 일드갭/ECY 균형 평가)"
+    },
+    {
+      "key": "nasdaq100",
+      "name": "나스닥 100",
+      "english_name": "NASDAQ 100",
+      "market": "US",
+      "flag": "US",
+      "unit": "pt",
+      "price_tickers": {
+        "fdr": "^NDX",
+        "yahoo": "^NDX"
+      },
+      "krx_index_code": null,
+      "ecos_rate": null,
+      "fred_rate_series": "DGS10",
+      "fred_real_rate_series": "DFII10",
+      "worldperatio_url": "https://worldperatio.com/index/nasdaq-100/",
+      "wsj_name": "NASDAQ 100 Index",
+      "siblis_url": "https://siblisresearch.com/data/nasdaq-100-pe-ratio/",
+      "shiller_enabled": false,
+      "charts": ["PER", "CAPE", "ERP", "ECY"],
+      "align_metrics": ["PER", "CAPE", "ERP"],
+      "score_weights": {
+        "PER": 0.45,
+        "ERP": 0.30,
+        "CAPE": 0.15,
+        "ECY": 0.10
+      },
+      "min_dy_for_align": 1.5,
+      "rate_label": "미국 국채 10년물",
+      "description": "미국 빅테크·성장주 중심 100대 비금융 지수 (PER·Forward PER·CAPE 및 명목/실질 일드갭 중심 평가)"
+    }
+  ]
+}

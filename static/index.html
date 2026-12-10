@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>My Stock Dashboard V3.0 (Dark Mode)</title>
-    <link rel="stylesheet" href="/static/style.css?v=3.4">
+    <link rel="stylesheet" href="/static/style.css?v=4.0">
     <script src="https://cdn.jsdelivr.net/npm/echarts/dist/echarts.min.js"></script>
 </head>
 <body class="dark-theme">
@@ -17,40 +17,74 @@
     <!-- 최상단 컨트롤 바 -->
     <header class="top-bar">
         <div class="top-left">
-            <div class="list-dropdown">
-                <button id="listBtn" class="btn-dark">리스트 ▾</button>
-                <ul id="companyList" class="dropdown-content"></ul>
+            <!-- 앱 모드 스위처: 개별종목 분석 | 글로벌 지수 밸류에이션 -->
+            <div class="mode-switcher" id="appModeSwitcher" role="tablist" aria-label="분석 모드 전환">
+                <button type="button" class="mode-btn active" id="btnModeStock" onclick="switchAppMode('stock')">개별종목</button>
+                <button type="button" class="mode-btn" id="btnModeIndex" onclick="switchAppMode('index')">글로벌 지수</button>
             </div>
-            
-            <div class="search-box">
-                <div class="search-input-wrapper">
-                    <input type="text" id="corpInput" placeholder="기업명 또는 종목코드 (예: 삼성전자, 005930)" autocomplete="off">
-                    <ul id="searchSuggestList" class="suggest-dropdown"></ul>
+
+            <!-- 개별종목 전용 상단 좌측 컨트롤 -->
+            <div id="stockTopLeftControls" class="top-controls-group">
+                <div class="list-dropdown">
+                    <button id="listBtn" class="btn-dark">리스트 ▾</button>
+                    <ul id="companyList" class="dropdown-content"></ul>
                 </div>
-                <input type="number" id="startYear" value="2016" class="year-input">
-                <select class="q-select"><option>1Q</option></select>
-                <span class="tilde">~</span>
-                <input type="number" id="endYear" value="2026" class="year-input">
-                <select class="q-select"><option>4Q</option></select>
                 
-                <button id="searchBtn" class="btn-primary">조회 및 최신화</button>
+                <div class="search-box">
+                    <div class="search-input-wrapper">
+                        <input type="text" id="corpInput" placeholder="기업명 또는 종목코드 (예: 삼성전자, 005930)" autocomplete="off">
+                        <ul id="searchSuggestList" class="suggest-dropdown"></ul>
+                    </div>
+                    <input type="number" id="startYear" value="2016" class="year-input">
+                    <select class="q-select"><option>1Q</option></select>
+                    <span class="tilde">~</span>
+                    <input type="number" id="endYear" value="2026" class="year-input">
+                    <select class="q-select"><option>4Q</option></select>
+                    
+                    <button id="searchBtn" class="btn-primary">조회 및 최신화</button>
+                </div>
+            </div>
+
+            <!-- 글로벌 지수 전용 상단 좌측 컨트롤 -->
+            <div id="indexTopLeftControls" class="top-controls-group" style="display:none;">
+                <span class="idx-top-label">기준 윈도우:</span>
+                <div class="preset-btn-group" id="idxGlobalPeriodBtns">
+                    <button type="button" class="btn-period" data-months="12" onclick="setGlobalIndexPeriod(12)">1년</button>
+                    <button type="button" class="btn-period" data-months="36" onclick="setGlobalIndexPeriod(36)">3년</button>
+                    <button type="button" class="btn-period" data-months="60" onclick="setGlobalIndexPeriod(60)">5년</button>
+                    <button type="button" class="btn-period active" data-months="120" onclick="setGlobalIndexPeriod(120)">10년</button>
+                    <button type="button" class="btn-period" data-months="all" onclick="setGlobalIndexPeriod('all')">전체</button>
+                </div>
+                <button type="button" id="idxRefreshBtn" class="btn-primary" onclick="refreshAllIndices()">데이터 최신화</button>
             </div>
         </div>
         
         <div class="top-right">
-            <span id="currentCorpName" class="corp-name-display">기업을 검색하세요</span>
-            <span id="latestReportBadge" class="latest-badge" style="display:none;"></span>
-            
-            <div class="toggle-container">
-                <span class="toggle-label active" id="label-ttm">연환산(TTM)</span>
-                <label class="switch">
-                    <input type="checkbox" id="dataModeToggle">
-                    <span class="slider round"></span>
-                </label>
-                <span class="toggle-label" id="label-annual">순수연간(Annual)</span>
+            <!-- 개별종목 전용 상단 우측 컨트롤 -->
+            <div id="stockTopRightControls" class="top-controls-group">
+                <span id="currentCorpName" class="corp-name-display">기업을 검색하세요</span>
+                <span id="latestReportBadge" class="latest-badge" style="display:none;"></span>
+                
+                <div class="toggle-container">
+                    <span class="toggle-label active" id="label-ttm">연환산(TTM)</span>
+                    <label class="switch">
+                        <input type="checkbox" id="dataModeToggle">
+                        <span class="slider round"></span>
+                    </label>
+                    <span class="toggle-label" id="label-annual">순수연간(Annual)</span>
+                </div>
+            </div>
+
+            <!-- 글로벌 지수 전용 상단 우측 컨트롤 -->
+            <div id="indexTopRightControls" class="top-controls-group" style="display:none;">
+                <span id="idxHeaderTitle" class="corp-name-display">글로벌 주요 지수 밸류에이션</span>
+                <span id="idxUpdatedBadge" class="latest-badge" style="display:none;"></span>
             </div>
         </div>
     </header>
+
+    <!-- 개별종목 모드 전체 래퍼 (기존 DOM 구조 100% 보존) -->
+    <div id="stockModeContainer">
 
     <!-- 핵심 투자지표 요약 바 (종목 선택 시 표시) -->
     <section id="kpiSummaryStrip" class="kpi-summary-strip" style="display:none;">
@@ -297,9 +331,94 @@
             </div>
         </div>
     </main>
+    </div> <!-- /#stockModeContainer -->
+
+    <!-- 글로벌 지수 밸류에이션 전용 모드 컨테이너 -->
+    <div id="indexModeContainer" class="idx-mode-container" style="display:none;">
+        <!-- 1. 3대 지수 통합 고평가/저평가 종합 스코어카드 -->
+        <section class="idx-section-wrap">
+            <div class="idx-section-head">
+                <div>
+                    <h2 class="idx-section-title">글로벌 주요 지수 고평가 · 저평가 종합 스코어카드</h2>
+                    <span class="idx-section-sub" id="idxScorecardSub">선택 기간 내 역사적 백분위 가중 종합 점수 (0점 극저평가 ~ 100점 과열) · 카드를 클릭하면 아래 상세 밴드 차트가 전환됩니다.</span>
+                </div>
+                <button type="button" class="btn-val-help" onclick="showIndexHelpModal('scorecard')" title="종합 스코어카드 산정 기준 보기">?</button>
+            </div>
+            <div id="idxScorecardGrid" class="idx-scorecard-grid"></div>
+        </section>
+
+        <!-- 2. 선택 지수 핵심 KPI 요약 스트립 & 데이터 출처 상태 바 -->
+        <section id="idxDetailKpiStrip" class="kpi-summary-strip idx-kpi-strip" style="display:none;"></section>
+        <div id="idxSourceBanner" class="idx-source-banner" style="display:none;"></div>
+
+        <!-- 3. 밸류에이션 밴드 주가 방향성 진단 패널 (My Stock 동일 로직) -->
+        <section id="idxValAlignPanel" class="val-align-panel" style="display:none;">
+            <div class="val-align-header">
+                <div class="val-align-title-wrap">
+                    <span class="val-align-title" id="idxValAlignTitle">🎯 지수 밸류에이션 밴드 주가 방향성 진단</span>
+                    <span class="val-align-basis-tag" id="idxValAlignBasisTag">주봉 기준 · 저배당 &lt;1.5% 참고분리</span>
+                    <button type="button" class="btn-val-help" onclick="showIndexHelpModal('align')" title="산정 기준 및 해석 가이드 보기">?</button>
+                </div>
+                <div class="val-align-controls">
+                    <div class="preset-btn-group" id="idxValAlignModeBtns">
+                        <button type="button" class="btn-period active" data-mode="fit" onclick="setIndexAlignMode('fit')">밴드 적합도 (추천)</button>
+                        <button type="button" class="btn-period" data-mode="visual" onclick="setIndexAlignMode('visual')">차트선 동행 (r)</button>
+                    </div>
+                </div>
+            </div>
+            <div class="val-period-matrix idx-align-matrix" id="idxValPeriodMatrix"></div>
+            <div class="val-align-detail" id="idxValAlignDetail"></div>
+        </section>
+
+        <!-- 4. Forward EPS 수동 시뮬레이션 (선행 PER · 금리 반영 목표지수 계산기) -->
+        <section id="idxFwdSimPanel" class="idx-fwd-sim-panel" style="display:none;">
+            <div class="idx-fwd-header">
+                <div class="val-align-title-wrap">
+                    <span class="val-align-title" id="idxFwdSimTitle">🧮 Forward EPS &amp; 금리 시나리오 목표지수 시뮬레이터</span>
+                    <span class="val-align-basis-tag" id="idxFwdSimSourceTag">컨센서스 자동 입력 · 수치 수정 시 즉시 재계산</span>
+                    <button type="button" class="btn-val-help" onclick="showIndexHelpModal('fwdSim')" title="시뮬레이터 활용 가이드 보기">?</button>
+                </div>
+                <button type="button" class="btn-period" onclick="resetIndexFwdSim()">기본값 복원</button>
+            </div>
+            <div class="idx-fwd-body">
+                <div class="idx-fwd-inputs">
+                    <div class="idx-fwd-field">
+                        <label for="idxFwdEpsInput">예상 12M EPS (Forward EPS)</label>
+                        <div class="idx-fwd-input-row">
+                            <input type="number" id="idxFwdEpsInput" step="0.01" oninput="recalcIndexFwdSim()">
+                            <div class="idx-fwd-quick-btns">
+                                <button type="button" class="btn-period" onclick="nudgeIndexFwdEps(-10)">-10%</button>
+                                <button type="button" class="btn-period" onclick="nudgeIndexFwdEps(0)">TTM</button>
+                                <button type="button" class="btn-period" onclick="nudgeIndexFwdEps(10)">+10%</button>
+                                <button type="button" class="btn-period" onclick="nudgeIndexFwdEps(20)">+20%</button>
+                            </div>
+                        </div>
+                        <small id="idxFwdEpsHint" class="idx-fwd-hint"></small>
+                    </div>
+                    <div class="idx-fwd-field">
+                        <label for="idxFwdRateInput" id="idxFwdRateLabel">가정 10년 국채금리 (%)</label>
+                        <div class="idx-fwd-input-row">
+                            <input type="number" id="idxFwdRateInput" step="0.05" oninput="recalcIndexFwdSim()">
+                            <div class="idx-fwd-quick-btns">
+                                <button type="button" class="btn-period" onclick="nudgeIndexFwdRate(-0.5)">-0.5%p</button>
+                                <button type="button" class="btn-period" onclick="nudgeIndexFwdRate(0)">현재</button>
+                                <button type="button" class="btn-period" onclick="nudgeIndexFwdRate(0.5)">+0.5%p</button>
+                            </div>
+                        </div>
+                        <small id="idxFwdRateHint" class="idx-fwd-hint"></small>
+                    </div>
+                </div>
+                <div id="idxFwdResults" class="idx-fwd-results"></div>
+            </div>
+        </section>
+
+        <!-- 5. 선택 지수 밸류에이션 밴드 차트 그리드 (PER · PBR · DY · CAPE · ERP · ECY) -->
+        <div id="idxChartsGrid" class="chart-grid idx-charts-grid"></div>
+    </div>
 
     <script src="/static/chart_render.js?v=3.5"></script>
     <script src="/static/dcf_valuation.js?v=3.3"></script>
+    <script src="/static/index_valuation.js?v=1.0"></script>
     <script>
         function openTab(evt, tabName) {
             var i, tabcontent, tablinks;
