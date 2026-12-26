@@ -163,7 +163,7 @@ def _band_r2(prices, mults):
         if p and m:
             lp.append(math.log(p))
             lm.append(math.log(m))
-    if len(lp) < 5:
+    if len(lp) < 6:
         return None
     vp, vm = float(np.var(lp)), float(np.var(lm))
     if vp < 1e-12:

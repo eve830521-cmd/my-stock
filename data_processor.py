@@ -10,6 +10,8 @@ from database import (
     check_cached_dart_api,
     search_corp,
     get_historical_prices,
+    MYSTOCK_ROOT,
+    MY_LIST_DIR,
 )
 
 REPRT_CODES = {
@@ -188,7 +190,7 @@ def _extract_amount(item, sj_div, period='thstrm'):
 
 def parse_financial_data(raw_list, rcept_no=None, period='thstrm'):
     extracted = {
-        '자산총계': 0, '현금및현금성자산': 0, '단기금융자산': 0, '자본총계': 0,
+        '자산총계': 0, '현금및현금성자산': 0, '단기금융자산': 0, '자본총계': 0, '지배자본': 0,
         '매입채무': 0, '단기금융부채': 0, '매출액': 0, '매출총이익': 0, '영업이익': 0,
         '지배순이익': 0, '당기순이익': 0, '이자비용': 0, '영업활동현금흐름': 0,
         '투자활동현금흐름': 0, '재무활동현금흐름': 0, 'CAPEX': 0, '감가상각비': 0,
@@ -243,6 +245,21 @@ def parse_financial_data(raw_list, rcept_no=None, period='thstrm'):
                 assign('자본총계', True)
             elif nm in ('자본총계', '자본합계'):
                 assign('자본총계')
+
+            elif account_id in (
+                'ifrs-full_EquityAttributableToOwnersOfParent',
+                'ifrs_EquityAttributableToOwnersOfParent',
+            ):
+                assign('지배자본', True)
+            elif (
+                'ComprehensiveIncome' not in account_id
+                and '포괄' not in nm
+                and '비지배' not in nm
+                and not any(excl in nm for excl in ('순이익', '순손실', '순손익', '변동'))
+                and ('지배기업' in nm or '지배주주' in nm)
+                and ('지분' in nm or '자본' in nm or '소유주' in nm)
+            ):
+                assign('지배자본')
 
             elif '매입채무' in nm:
                 assign('매입채무')
@@ -370,6 +387,9 @@ def parse_financial_data(raw_list, rcept_no=None, period='thstrm'):
     if extracted['지배순이익'] == 0:
         extracted['지배순이익'] = extracted['당기순이익']
 
+    if extracted['지배자본'] == 0:
+        extracted['지배자본'] = extracted['자본총계']
+
     extracted.pop('_매출원가', None)
     extracted.pop('_판관비', None)
     extracted.pop('_순영업손익', None)
@@ -437,16 +457,17 @@ def compile_company_data(corp_name_or_query, start_year, end_year):
     stock_code = corp_info['stock_code']
 
     # 기존에 종목코드(예: my-list/030190)로 잘못 생성된 폴더가 있다면 공식 기업명 폴더로 정리
-    if stock_code and os.path.isdir(f"my-list/{stock_code}") and stock_code != official_corp_name:
-        target_dir = f"my-list/{official_corp_name}"
+    if stock_code and os.path.isdir(str(MY_LIST_DIR / str(stock_code))) and stock_code != official_corp_name:
+        src_dir = str(MY_LIST_DIR / str(stock_code))
+        target_dir = str(MY_LIST_DIR / official_corp_name)
         if not os.path.exists(target_dir):
             try:
-                shutil.move(f"my-list/{stock_code}", target_dir)
+                shutil.move(src_dir, target_dir)
             except Exception:
                 pass
         else:
             try:
-                shutil.rmtree(f"my-list/{stock_code}")
+                shutil.rmtree(src_dir)
             except Exception:
                 pass
 
@@ -655,6 +676,12 @@ def compile_company_data(corp_name_or_query, start_year, end_year):
     # 분모 0 방어 장치
     sheet3['매출액_safe'] = sheet3['매출액'].replace(0, np.nan)
     sheet3['자본총계_safe'] = sheet3['자본총계'].replace(0, np.nan)
+    ctrl_eq_eff = np.where(
+        (sheet3['지배자본'].notna()) & (sheet3['지배자본'] != 0),
+        sheet3['지배자본'],
+        sheet3['자본총계'],
+    )
+    sheet3['지배자본_safe'] = pd.Series(ctrl_eq_eff, index=sheet3.index).replace(0, np.nan)
     sheet3['지배순이익_safe'] = sheet3['지배순이익'].replace(0, np.nan)
 
     # 파생 지표 산출
@@ -675,7 +702,7 @@ def compile_company_data(corp_name_or_query, start_year, end_year):
     )
     sheet3['당기순이익률'] = (sheet3['당기순이익'] / sheet3['매출액_safe']) * 100
 
-    sheet3['ROE'] = (sheet3['지배순이익'] / sheet3['자본총계_safe']) * 100
+    sheet3['ROE'] = (sheet3['지배순이익'] / sheet3['지배자본_safe']) * 100
 
     # 이자보상배율 무한대 방어
     sheet3['이자비용_safe'] = sheet3['이자비용'].replace(0, np.nan)
@@ -697,7 +724,7 @@ def compile_company_data(corp_name_or_query, start_year, end_year):
     # 밸류에이션 (PER, PBR)
     sheet3['PER'] = sheet3['시가총액'] / sheet3['지배순이익_safe']
     sheet3.loc[sheet3['PER'] < 0, 'PER'] = np.nan
-    sheet3['PBR'] = sheet3['시가총액'] / sheet3['자본총계_safe']
+    sheet3['PBR'] = sheet3['시가총액'] / sheet3['지배자본_safe']
 
     # 배당성향 및 주당배당금(DPS), 배당수익률 추가
     sheet3['배당성향'] = np.where((sheet3['당기순이익'] > 0) & (sheet3['배당금'] > 0), (sheet3['배당금'] / sheet3['당기순이익']) * 100, np.nan)
@@ -705,7 +732,7 @@ def compile_company_data(corp_name_or_query, start_year, end_year):
     sheet3['배당수익률'] = np.where((sheet3['주가'] > 0) & (sheet3['DPS'] > 0), (sheet3['DPS'] / sheet3['주가']) * 100, np.nan)
 
     sheet3 = sheet3.replace([np.inf, -np.inf], np.nan)
-    sheet3.drop(columns=['매출액_safe', '자본총계_safe', '지배순이익_safe', '투하자본_safe', '이자비용_safe'], inplace=True)
+    sheet3.drop(columns=['매출액_safe', '자본총계_safe', '지배자본_safe', '지배순이익_safe', '투하자본_safe', '이자비용_safe'], inplace=True)
 
     # Sheet 4: 사업보고서 연간 데이터 (4Q만 추출)
     sheet4 = sheet3[sheet3['Quarter'] == '4Q'].copy().reset_index(drop=True)
@@ -713,11 +740,46 @@ def compile_company_data(corp_name_or_query, start_year, end_year):
     # ----------------------------------------------------
     # Phase 3: TTM 정상화 EPS 및 주별 밴드 시계열 병합
     # ----------------------------------------------------
+    # [korean cycle/core/opm_scorer.py SSOT 통일] 단독 분기(Sheet2) 기반 OPM 2차 가속도 점수(+15/+5/0/-10/-20)
+    s2_opm = np.where(sheet2['매출액'] > 0, (sheet2['영업이익'] / sheet2['매출액']) * 100.0, np.nan)
+    q_opm_scores = []
+    valid_opm_hist = []
+    for ov in s2_opm:
+        if pd.notna(ov) and np.isfinite(float(ov)):
+            valid_opm_hist.append(float(ov))
+            if len(valid_opm_hist) < 3:
+                q_opm_scores.append(0)
+            else:
+                opm_t2, opm_t1, opm_t = valid_opm_hist[-3], valid_opm_hist[-2], valid_opm_hist[-1]
+                delta_t1 = round(opm_t1 - opm_t2, 2)
+                delta_t = round(opm_t - opm_t1, 2)
+                accel_t = round(delta_t - delta_t1, 2)
+                if delta_t >= 2.0 and accel_t > 0.5:
+                    q_opm_scores.append(15)
+                elif delta_t > 0 and accel_t >= 0:
+                    q_opm_scores.append(5)
+                elif delta_t > 0 and accel_t <= -1.5:
+                    q_opm_scores.append(-10)
+                elif delta_t < -1.0 and accel_t < 0:
+                    q_opm_scores.append(-20)
+                else:
+                    q_opm_scores.append(0)
+        else:
+            q_opm_scores.append(0)
+    q_opm_map = {
+        (int(y), str(q)): int(sc)
+        for y, q, sc in zip(sheet2['Year'], sheet2['Quarter'], q_opm_scores)
+    }
+    sheet3['Q_OPM_Score'] = [
+        q_opm_map.get((int(y), str(q)), 0)
+        for y, q in zip(sheet3['Year'], sheet3['Quarter'])
+    ]
+
     sheet3['지배비율'] = np.where(sheet3['당기순이익'] != 0, sheet3['지배순이익'] / sheet3['당기순이익'], 1.0)
     sheet3['정상화영업이익'] = (sheet3['영업이익'] * (1 - sheet3['법인세율'])) * sheet3['지배비율']
 
     sheet3['정상화EPS'] = np.where(sheet3['현재주식수'] > 0, sheet3['정상화영업이익'] / sheet3['현재주식수'], np.nan)
-    sheet3['BPS'] = np.where(sheet3['현재주식수'] > 0, sheet3['자본총계'] / sheet3['현재주식수'], np.nan)
+    sheet3['BPS'] = np.where(sheet3['현재주식수'] > 0, ctrl_eq_eff / sheet3['현재주식수'], np.nan)
     sheet3['수정DPS'] = np.where(sheet3['현재주식수'] > 0, sheet3['배당금'] / sheet3['현재주식수'], np.nan)
 
     report_dates = []
@@ -734,7 +796,7 @@ def compile_company_data(corp_name_or_query, start_year, end_year):
 
     q_cols = [
         'ReportDate', '정상화EPS', 'BPS', '수정DPS', 'Year', 'Quarter',
-        'ROE', 'ROE_10Y_Median', '매출액', '영업이익', '당기순이익', '이익률', '당기순이익률'
+        'ROE', 'ROE_10Y_Median', '매출액', '영업이익', '당기순이익', '이익률', '당기순이익률', 'Q_OPM_Score'
     ]
     df_q = sheet3[q_cols].copy()
     df_q.sort_values(['Year', 'ReportDate'], inplace=True)
@@ -854,21 +916,69 @@ def compile_company_data(corp_name_or_query, start_year, end_year):
         df_monthly_band['VP_POC_W'] = poc_arr
         df_monthly_band['VP_Dist_pct'] = np.where(df_monthly_band['VP_POC_W'] > 0, (p_ser / df_monthly_band['VP_POC_W'] - 1.0) * 100.0, 0.0).round(2)
 
-        # DART 영업이익률(이익률) 추이 + 주봉 기술적 지표 결합 Swing_Score (0~100)
-        opm_ser = pd.to_numeric(df_monthly_band.get('이익률', 0.0), errors='coerce').fillna(0.0)
-        opm_diff = opm_ser.diff(13).fillna(0.0)  # 약 1개 분기(13주) 전 대비 OPM 변화량
-        ma_pts = np.where(
-            (df_monthly_band['MA5_W'] >= df_monthly_band['MA20_W']) & (df_monthly_band['MA20_W'] >= df_monthly_band['MA60_W']),
-            12,
-            np.where(df_monthly_band['MA20_W'] >= df_monthly_band['MA60_W'], 7, np.where(p_ser < df_monthly_band['MA60_W'], -10, 0)),
-        ) + np.where((df_monthly_band['Disp20_W'] >= -3.0) & (df_monthly_band['Disp20_W'] <= 12.0) & (p_ser >= df_monthly_band['MA60_W']), 10, np.where(df_monthly_band['Disp20_W'] > 28.0, -12, 0))
-        vp_pts = np.where((df_monthly_band['VP_Dist_pct'] >= 0.0) & (df_monthly_band['VP_Dist_pct'] <= 12.0), 15, np.where(df_monthly_band['VP_Dist_pct'] > 12.0, 8, np.where(df_monthly_band['VP_Dist_pct'] >= -6.0, 5, -8)))
-        mom_pts = np.where((df_monthly_band['MFI_14W'] >= 45.0) & (df_monthly_band['MFI_14W'] <= 72.0), 8, np.where(df_monthly_band['MFI_14W'] > 80.0, -8, 4)) + np.where(df_monthly_band['MACD_Hist_W'] > 0, 8, -5)
-        opm_pts = np.where(opm_diff >= 2.0, 15, np.where(opm_diff > 0.0, 5, np.where(opm_diff <= -1.5, -15, 0)))
+        # [korean cycle/core/opm_scorer.py SSOT 통일] 주봉 OBV_W + 단독분기 OPM 2차 가속도 + MA120 + S등급 가드
+        obv_dir_w = np.sign(p_ser.diff()).fillna(0.0)
+        df_monthly_band['OBV_W'] = (obv_dir_w * v_ser).cumsum()
+        df_monthly_band['OBV_MA4_W'] = df_monthly_band['OBV_W'].rolling(4, min_periods=1).mean()
+        obv_pts = np.where(
+            df_monthly_band['OBV_W'] > df_monthly_band['OBV_MA4_W'], 5,
+            np.where(df_monthly_band['OBV_W'] < df_monthly_band['OBV_MA4_W'], -4, 0)
+        )
+
+        ma_pts = (
+            np.where(
+                (df_monthly_band['MA5_W'] >= df_monthly_band['MA20_W']) & (df_monthly_band['MA20_W'] >= df_monthly_band['MA60_W']),
+                12,
+                np.where(
+                    df_monthly_band['MA20_W'] >= df_monthly_band['MA60_W'], 7,
+                    np.where((p_ser < df_monthly_band['MA60_W']) & (df_monthly_band['MA20_W'] < df_monthly_band['MA60_W']), -10, 0),
+                ),
+            )
+            + np.where(df_monthly_band['MA60_W'] >= df_monthly_band['MA120_W'], 4, 0)
+            + np.where(
+                (df_monthly_band['Disp20_W'] >= -3.0) & (df_monthly_band['Disp20_W'] <= 12.0) & (p_ser >= df_monthly_band['MA60_W']), 10,
+                np.where(
+                    df_monthly_band['Disp20_W'] > 28.0, -12,
+                    np.where((df_monthly_band['Disp60_W'] < -20.0) & (df_monthly_band['MFI_14W'] <= 32.0), 6, 0),
+                ),
+            )
+        )
+        vp_pts = np.where(
+            (df_monthly_band['VP_Dist_pct'] >= 0.0) & (df_monthly_band['VP_Dist_pct'] <= 12.0), 15,
+            np.where(
+                (df_monthly_band['VP_Dist_pct'] > 12.0) & (df_monthly_band['VP_Dist_pct'] <= 30.0), 10,
+                np.where(
+                    df_monthly_band['VP_Dist_pct'] > 30.0, 4,
+                    np.where(df_monthly_band['VP_Dist_pct'] >= -6.0, 6, -8),
+                ),
+            ),
+        )
+        mfi_pts = np.where(
+            (df_monthly_band['MFI_14W'] >= 45.0) & (df_monthly_band['MFI_14W'] <= 72.0), 8,
+            np.where(
+                df_monthly_band['MFI_14W'] > 80.0, -8,
+                np.where(df_monthly_band['MFI_14W'] < 25.0, 4, 0),
+            ),
+        )
+        macd_pts = np.where(
+            (df_monthly_band['MACD_Hist_W'] > 0) & (df_monthly_band['MACD_W'] >= df_monthly_band['MACD_Sig_W']), 8,
+            np.where(
+                df_monthly_band['MACD_Hist_W'] > 0, 4,
+                np.where((df_monthly_band['MACD_Hist_W'] < 0) & (df_monthly_band['MACD_W'] < df_monthly_band['MACD_Sig_W']), -6, 0),
+            ),
+        )
+        mom_pts = mfi_pts + obv_pts + macd_pts
+        opm_pts = pd.to_numeric(df_monthly_band.get('Q_OPM_Score', 0), errors='coerce').fillna(0).astype(int)
         df_monthly_band['Swing_Score'] = np.clip(50 + ma_pts + vp_pts + mom_pts + opm_pts, 0, 100).astype(int)
         df_monthly_band['Swing_Grade'] = np.where(
-            df_monthly_band['Swing_Score'] >= 80, 'S',
-            np.where(df_monthly_band['Swing_Score'] >= 68, 'A', np.where(df_monthly_band['Swing_Score'] >= 50, 'B', 'C'))
+            (df_monthly_band['Swing_Score'] >= 80) & (opm_pts >= 5) & (df_monthly_band['VP_Dist_pct'] >= 0.0), 'S',
+            np.where(
+                df_monthly_band['Swing_Score'] >= 68, 'A',
+                np.where(
+                    df_monthly_band['Swing_Score'] >= 50, 'B',
+                    np.where(df_monthly_band['Swing_Score'] >= 35, 'C', 'D'),
+                ),
+            ),
         )
 
         df_monthly_band.reset_index(inplace=True)
@@ -883,7 +993,12 @@ def compile_company_data(corp_name_or_query, start_year, end_year):
         sheet4['지배비율'] = np.where(sheet4['당기순이익'] != 0, sheet4['지배순이익'] / sheet4['당기순이익'], 1.0)
         sheet4['정상화순이익'] = (sheet4['영업이익'] * (1 - sheet4['법인세율'])) * sheet4['지배비율']
         sheet4['정상화EPS'] = np.where(sheet4['현재주식수'] > 0, sheet4['정상화순이익'] / sheet4['현재주식수'], np.nan)
-        sheet4['BPS'] = np.where(sheet4['현재주식수'] > 0, sheet4['자본총계'] / sheet4['현재주식수'], np.nan)
+        sheet4_ctrl_eq = np.where(
+            (sheet4['지배자본'].notna()) & (sheet4['지배자본'] != 0),
+            sheet4['지배자본'],
+            sheet4['자본총계'],
+        )
+        sheet4['BPS'] = np.where(sheet4['현재주식수'] > 0, sheet4_ctrl_eq / sheet4['현재주식수'], np.nan)
         sheet4['수정DPS'] = np.where(sheet4['현재주식수'] > 0, sheet4['배당금'] / sheet4['현재주식수'], np.nan)
 
         df_annual = sheet4[['Year', '정상화EPS', 'BPS', '수정DPS', 'ROE', 'ROE_10Y_Median', '매출액', '영업이익', '당기순이익', '이익률', '당기순이익률']].copy()
@@ -940,8 +1055,9 @@ def compile_company_data(corp_name_or_query, start_year, end_year):
         df_annual_band['date'] = df_annual_band['date_str']
         sheet6 = df_annual_band.drop(columns=['date_str'], errors='ignore')
 
-    os.makedirs(f"my-list/{official_corp_name}", exist_ok=True)
-    excel_path = f"my-list/{official_corp_name}/Data.xlsx"
+    out_dir = MY_LIST_DIR / official_corp_name
+    os.makedirs(out_dir, exist_ok=True)
+    excel_path = str(out_dir / "Data.xlsx")
 
     with pd.ExcelWriter(excel_path, engine='openpyxl') as writer:
         sheet1.to_excel(writer, sheet_name='Sheet1(Raw)', index=False)

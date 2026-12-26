@@ -10,7 +10,7 @@ from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel
 import pandas as pd
 import openpyxl
-from database import search_corp, suggest_corps, format_corp_display
+from database import search_corp, suggest_corps, format_corp_display, MYSTOCK_ROOT, MY_LIST_DIR
 from data_processor import compile_company_data
 from index_provider import load_index_registry
 from index_processor import build_all_indices_summary, build_index_payload
@@ -25,19 +25,22 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+STATIC_DIR = MYSTOCK_ROOT / "static"
+ICON_PATH = MYSTOCK_ROOT / "my_stock_icon.ico"
+
 # Static files mounting (for frontend)
-app.mount("/static", StaticFiles(directory="static"), name="static")
+app.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
 
 @app.get("/")
 def read_root():
-    return FileResponse("static/index.html")
+    return FileResponse(str(STATIC_DIR / "index.html"))
 
 
 @app.get("/favicon.ico", include_in_schema=False)
 def favicon():
-    if os.path.exists("my_stock_icon.ico"):
-        return FileResponse("my_stock_icon.ico")
+    if ICON_PATH.exists():
+        return FileResponse(str(ICON_PATH))
     raise HTTPException(status_code=404)
 
 
@@ -55,14 +58,14 @@ def get_company_list():
     """
     my-list 폴더에 저장된 기업 목록을 "기업명(종목코드)" 형태로 반환
     """
-    if not os.path.exists("my-list"):
+    if not os.path.exists(str(MY_LIST_DIR)):
         return {"companies": [], "company_items": []}
 
     company_items = []
     seen_corps = set()
 
-    for item in os.listdir("my-list"):
-        item_path = os.path.join("my-list", item)
+    for item in os.listdir(str(MY_LIST_DIR)):
+        item_path = os.path.join(str(MY_LIST_DIR), item)
         if not os.path.isdir(item_path):
             continue
         excel_file = os.path.join(item_path, "Data.xlsx")
@@ -76,7 +79,7 @@ def get_company_list():
             display_name = info["display_name"]
             # 만약 폴더명이 종목코드(예: 030190)로 되어 있다면 공식 기업명 폴더로 자동 마이그레이션
             if item != official_name:
-                target_dir = os.path.join("my-list", official_name)
+                target_dir = os.path.join(str(MY_LIST_DIR), official_name)
                 if not os.path.exists(target_dir):
                     try:
                         shutil.move(item_path, target_dir)
@@ -131,7 +134,7 @@ def search_company(
         official_corp_name = corp_info["corp_name"]
         stock_code = corp_info["stock_code"]
         display_name = corp_info["display_name"]
-        cached_excel_path = f"my-list/{official_corp_name}/Data.xlsx"
+        cached_excel_path = str(MY_LIST_DIR / official_corp_name / "Data.xlsx")
 
         use_existing_excel = False
         if not refresh and os.path.exists(cached_excel_path):

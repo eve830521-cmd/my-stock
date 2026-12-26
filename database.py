@@ -12,11 +12,14 @@ import xml.etree.ElementTree as ET
 import FinanceDataReader as fdr
 import pandas as pd
 from datetime import datetime
+from pathlib import Path
 from dotenv import load_dotenv
 
-load_dotenv()
+MYSTOCK_ROOT = Path(__file__).resolve().parent
+MY_LIST_DIR = MYSTOCK_ROOT / "my-list"
+load_dotenv(MYSTOCK_ROOT / ".env")
 DART_API_KEY = os.getenv("DART_API_KEY")
-DB_PATH = "my-list/cache.db"
+DB_PATH = str(MY_LIST_DIR / "cache.db")
 
 _db_lock = threading.Lock()
 _rate_lock = threading.Lock()
@@ -64,7 +67,7 @@ def _get_conn():
 
 
 def init_db():
-    os.makedirs("my-list", exist_ok=True)
+    os.makedirs(MY_LIST_DIR, exist_ok=True)
     with _db_lock:
         conn = _get_conn()
         c = conn.cursor()
