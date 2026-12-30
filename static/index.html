@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>My Stock Dashboard V3.0 (Dark Mode)</title>
-    <link rel="stylesheet" href="/static/style.css?v=4.0">
+    <link rel="stylesheet" href="/static/style.css?v=4.1">
     <script src="https://cdn.jsdelivr.net/npm/echarts/dist/echarts.min.js"></script>
 </head>
 <body class="dark-theme">
@@ -143,15 +143,44 @@
 
     <!-- 탭 5: 밸류에이션 (주지표 방향성 진단 + 차트 10,11,12,13) -->
     <main id="tab-valuation" class="tabcontent" style="display:none;">
+        <!-- 스크롤 시 자동 나타나는 상단 슬림 고정 바 (Sticky Compact Dock) -->
+        <div id="valStickyDock" class="val-sticky-dock" aria-live="polite">
+            <div class="val-dock-inner">
+                <div class="val-dock-top">
+                    <div class="val-dock-left">
+                        <span class="val-dock-title" id="valDockTitle">🎯 방향성 진단</span>
+                        <span class="val-dock-period" id="valDockPeriod">-</span>
+                        <span class="val-dock-winner" id="valDockWinner">-</span>
+                    </div>
+                    <div class="val-dock-right">
+                        <div class="preset-btn-group val-dock-presets" id="valDockPresetBtns" title="밸류에이션 전체 밴드 구간을 일괄 설정합니다.">
+                            <button type="button" class="btn-period" data-p="6" onclick="selectAlignPeriod(6)">6M</button>
+                            <button type="button" class="btn-period" data-p="12" onclick="selectAlignPeriod(12)">12M</button>
+                            <button type="button" class="btn-period" data-p="24" onclick="selectAlignPeriod(24)">24M</button>
+                            <button type="button" class="btn-period" data-p="36" onclick="selectAlignPeriod(36)">36M</button>
+                            <button type="button" class="btn-period" data-p="60" onclick="selectAlignPeriod(60)">60M</button>
+                            <button type="button" class="btn-period" data-p="all" onclick="selectAlignPeriod('all')">전체</button>
+                        </div>
+                        <a class="btn-val-manual" href="/static/my-stock%EB%B0%B8%EB%A5%98%EC%97%90%EC%9D%B4%EC%85%98%20%EC%84%A4%EB%AA%85%EC%84%9C.html" target="_blank" rel="noopener" title="새 탭에서 my-stock 밸류에이션 설명서를 엽니다">📖 설명서</a>
+                        <button type="button" class="btn-dock-ctl" id="valDockCollapseBtn" onclick="toggleValDockCollapse()" title="고정 바 접기/펼치기">접기 ▲</button>
+                        <button type="button" class="btn-dock-ctl active" id="valDockPinBtn" onclick="toggleValDockPin()" title="스크롤 시 상단 고정 ON/OFF">📌 고정 ON</button>
+                    </div>
+                </div>
+                <div class="val-dock-cards" id="valDockCards"></div>
+            </div>
+        </div>
+
         <!-- 밸류에이션 밴드 주가 방향성 진단 통합 요약 패널 -->
         <section id="valAlignPanel" class="val-align-panel" style="display:none;">
             <div class="val-align-header">
                 <div class="val-align-title-wrap">
                     <span class="val-align-title" id="valAlignTitle">🎯 밸류에이션 밴드 주가 방향성 진단</span>
                     <span class="val-align-basis-tag" id="valAlignBasisTag">주봉(TTM) 기준 · 저배당 &lt;1.5% 참고분리</span>
-                    <button type="button" class="btn-val-help" onclick="showChartModal('valAlign')" title="산정 기준 및 해석 가이드 보기">?</button>
+                    <button type="button" class="btn-val-help" onclick="showChartModal('valAlign')" title="산정 기준 요약 보기">?</button>
+                    <a class="btn-val-manual" href="/static/my-stock%EB%B0%B8%EB%A5%98%EC%97%90%EC%9D%B4%EC%85%98%20%EC%84%A4%EB%AA%85%EC%84%9C.html" target="_blank" rel="noopener" title="새 탭에서 my-stock 밸류에이션 설명서를 엽니다">📖 밸류에이션 설명서</a>
                 </div>
                 <div class="val-align-controls">
+                    <button type="button" class="btn-dock-ctl active" id="valTopPinBtn" onclick="toggleValDockPin()" title="아래 밴드로 스크롤 시 상단 슬림 고정 바 자동 표시 ON/OFF">📌 상단 고정 ON</button>
                     <div class="preset-btn-group" id="valAlignModeBtns" title="밸류에이션 주지표 판정 모드를 전환합니다.">
                         <button type="button" class="btn-period active" data-mode="fit" onclick="setValAlignMode('fit')">밴드 적합도 (추천)</button>
                         <button type="button" class="btn-period" data-mode="visual" onclick="setValAlignMode('visual')">차트선 동행 (r)</button>
@@ -416,7 +445,7 @@
         <div id="idxChartsGrid" class="chart-grid idx-charts-grid"></div>
     </div>
 
-    <script src="/static/chart_render.js?v=3.5"></script>
+    <script src="/static/chart_render.js?v=3.6"></script>
     <script src="/static/dcf_valuation.js?v=3.3"></script>
     <script src="/static/index_valuation.js?v=1.0"></script>
     <script>
@@ -432,11 +461,18 @@
             }
             document.getElementById(tabName).style.display = "block";
             evt.currentTarget.className += " active";
+
+            if (typeof window.updateValStickyDockVisibility === 'function') {
+                window.updateValStickyDockVisibility();
+            }
+            if (typeof window.syncValDockHeight === 'function') {
+                setTimeout(window.syncValDockHeight, 40);
+            }
             
             // 탭이 보이게 된 직후 ECharts 크기 재조정 이벤트를 강제 발생시켜 찌그러짐 해결
             setTimeout(function() {
                 window.dispatchEvent(new Event('resize'));
-            }, 30);
+            }, 60);
         }
     </script>
 

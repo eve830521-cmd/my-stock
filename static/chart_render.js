@@ -179,10 +179,88 @@ let isSyncingZoom = false;
 // 밸류에이션 밴드 방향성 진단 상태
 let currentValAlignMode = 'fit'; // 'fit' (밴드 적합도 추천) | 'visual' (차트선 동행 r)
 let currentValAlignActivePeriod = 'all'; // 6 | 12 | 24 | 36 | 60 | 'all' | custom number
-let currentValAlignRange = null; // { startDate, endDate, months, isFull }
+let currentValAlignRange = null; // { startDate, endDate, months, isFull, isLatestEnd, sourceLabel }
 let lastAlignPresetTrigger = { months: null, ts: 0 };
+let valDockPinned = true;
+let valDockCollapsed = false;
+let valPanelOutOfView = false;
+let valDockObserver = null;
 const VAL_ALIGN_PRESETS = [6, 12, 24, 36, 60, 'all'];
 const VAL_ALIGN_MIN_DY = 1.5; // 중앙 배당수익률 1.5% 미만은 저배당 참고(1위 판정 제외)
+
+// 3지표(설명력 R² · 회귀 rev · 선동행 vis) 등급별 색상 클래스
+function getValMetricGradeCls(kind, val) {
+    if (val == null || isNaN(val)) return '';
+    if (kind === 'r2')  return val >= 0.40 ? 'val-num-good' : (val >= 0.10 ? 'val-num-mid' : 'val-num-bad');
+    if (kind === 'rev') return val >= 0.30 ? 'val-num-good' : (val >= 0.10 ? 'val-num-mid' : 'val-num-bad');
+    if (kind === 'vis') return val >= 0.70 ? 'val-num-good' : (val >= 0.00 ? 'val-num-mid' : 'val-num-bad');
+    return '';
+}
+
+// 조회구간 내 종료 시점 값의 밴드 백분위 산출 (0=최저평가 ~ 100=최고평가; 배당률은 역방향)
+function calcCurrentBandPercentile(slicedRows, colKey, invert = false) {
+    if (!slicedRows || slicedRows.length === 0) return { pct: null, curVal: null };
+    const vals = [];
+    let curVal = null;
+    for (let i = 0; i < slicedRows.length; i++) {
+        const v = slicedRows[i] ? slicedRows[i][colKey] : null;
+        if (v != null && typeof v === 'number' && isFinite(v) && v > 0) {
+            vals.push(v);
+            curVal = v;
+        }
+    }
+    if (vals.length < 3 || curVal == null) return { pct: null, curVal };
+    let leCount = 0;
+    for (let i = 0; i < vals.length; i++) {
+        if (vals[i] <= curVal) leCount++;
+    }
+    const rawPct = (leCount / vals.length) * 100;
+    const valPct = invert ? (100 - rawPct) : rawPct;
+    return { pct: Math.max(0, Math.min(100, Math.round(valPct))), curVal };
+}
+
+function formatBandPosText(pct) {
+    if (pct == null || isNaN(pct)) return '-';
+    return pct <= 50 ? `하위 ${Math.max(1, pct)}%` : `상위 ${Math.max(1, 100 - pct)}%`;
+}
+
+// [3지표 품질] × [현재 밴드 백분위] → 5대 패턴 신호등 판정
+function classifyValSignal(item, multiHotCount) {
+    if (!item || !item.eligible) {
+        return { cls: 'sig-muted', text: '참고분리' };
+    }
+    const r2 = item.r2;
+    const rev = item.rev;
+    const vis = item.visAligned;
+    const fit = item.fitScore;
+    const pct = item.curPct;
+
+    if (vis != null && vis < -0.005) {
+        return { cls: 'sig-red', text: '⚠️ 역행(폐기)' };
+    }
+    if ((r2 != null && r2 < -0.005) || (fit != null && fit < 50)) {
+        return { cls: 'sig-yellow', text: '🟡 이탈·관망' };
+    }
+    if (pct != null && pct <= 22) {
+        if (r2 != null && r2 >= 0.40 && rev != null && rev >= 0.30 && vis != null && vis >= 0.60) {
+            return { cls: 'sig-green', text: '🟢 황금바닥' };
+        }
+        if (rev != null && rev > 0) {
+            return { cls: 'sig-green', text: '🟢🟡 분할매수권' };
+        }
+        return { cls: 'sig-yellow', text: '🟡 하단주의' };
+    }
+    if (pct != null && pct >= 85) {
+        if (rev != null && rev <= 0 && r2 != null && r2 >= 0.40) {
+            return { cls: 'sig-yellow', text: '🟡 리레이팅보유' };
+        }
+        if (rev != null && rev >= 0.25) {
+            return { cls: 'sig-red', text: multiHotCount >= 2 ? '🔴 고무줄천장(수확)' : '🔴 상단과열' };
+        }
+        return { cls: 'sig-yellow', text: '🟡 상단경계' };
+    }
+    return { cls: 'sig-blue', text: '⚪ 중립관망' };
+}
 
 function calcPearsonCorrelation(arrX, arrY) {
     if (!arrX || !arrY || arrX.length !== arrY.length) return null;
@@ -418,10 +496,11 @@ function evaluateValuationAlignment(slicedRows, mode = currentValAlignMode) {
         ((Math.max(...validDps) - Math.min(...validDps)) / dpsMedian) > 1e-4
     );
 
-    const buildMetric = (key, shortName, fullName, cardId, colorCls, arr, invert, eligible, excludedReason) => {
+    const buildMetric = (key, shortName, fullName, cardId, colorCls, colKey, arr, invert, eligible, excludedReason) => {
         const r2 = calcBandR2(prices, arr);
         const rev = calcBandReversion(prices, arr, invert);
         const vis = calcVisualBandCorr(prices, arr, invert);
+        const posInfo = calcCurrentBandPercentile(slicedRows, colKey, invert);
 
         let fitScore = null;
         if (r2 != null && rev != null && isFinite(r2) && isFinite(rev)) {
@@ -439,6 +518,7 @@ function evaluateValuationAlignment(slicedRows, mode = currentValAlignMode) {
             fullName,
             cardId,
             colorCls,
+            colKey,
             invert,
             eligible,
             excludedReason: eligible ? null : excludedReason,
@@ -449,6 +529,8 @@ function evaluateValuationAlignment(slicedRows, mode = currentValAlignMode) {
             visRaw: vis.raw,
             primaryVal,
             grade,
+            curPct: posInfo.pct,
+            curVal: posInfo.curVal,
             perInversionWarn: (key === 'PER' && vis.raw != null && vis.raw < 0),
             dpsFixedNote: (key === 'DY' && eligible && !dpsChanged),
             dyMedian: key === 'DY' ? dyMedian : null
@@ -460,10 +542,15 @@ function evaluateValuationAlignment(slicedRows, mode = currentValAlignMode) {
         : `저배당 참고 (중앙 ${round2(dyMedian)}% < ${VAL_ALIGN_MIN_DY}%)`;
 
     const items = {
-        PER: buildMetric('PER', 'PER', '10. PER 밴드', 'perBandCard', 'ind-per', pers, false, true, null),
-        PBR: buildMetric('PBR', 'PBR', '11. PBR 밴드', 'pbrBandCard', 'ind-pbr', pbrs, false, true, null),
-        DY:  buildMetric('DY', '배당수익률', '12. 주가배당수익률 밴드', 'dyBandCard', 'ind-dy', dys, true, dyEligible, dyExclText)
+        PER: buildMetric('PER', 'PER', '10. PER 밴드', 'perBandCard', 'ind-per', 'PER', pers, false, true, null),
+        PBR: buildMetric('PBR', 'PBR', '11. PBR 밴드', 'pbrBandCard', 'ind-pbr', 'PBR', pbrs, false, true, null),
+        DY:  buildMetric('DY', '배당수익률', '12. 주가배당수익률 밴드', 'dyBandCard', 'ind-dy', '배당수익률', dys, true, dyEligible, dyExclText)
     };
+
+    const multiHotCount = [items.PER, items.PBR, items.DY].filter(it => it.eligible && it.curPct != null && it.curPct >= 85).length;
+    [items.PER, items.PBR, items.DY].forEach(it => {
+        it.signal = classifyValSignal(it, multiHotCount);
+    });
 
     const ranked = [items.PER, items.PBR, items.DY]
         .filter(it => it.eligible && it.primaryVal != null && isFinite(it.primaryVal))
@@ -590,6 +677,7 @@ function renderValuationAlignPanel(activeRangeOverride = null, singleChartIndex 
     const weeklyData = window.cleanWeeklyBandData;
     if (!weeklyData || weeklyData.length < 5) {
         panel.style.display = 'none';
+        updateValStickyDockVisibility();
         updateIndividualBandCardBadges(null);
         return;
     }
@@ -660,11 +748,15 @@ function renderValuationAlignPanel(activeRangeOverride = null, singleChartIndex 
     }
 
     const activeRes = evaluateValuationAlignment(activeSliceObj.slice, currentValAlignMode);
-    const periodText = activeSliceObj.isFull
-        ? `전체 ${activeSliceObj.months}개월`
-        : `최근 ${activeSliceObj.months}개월`;
+    const latestAllDate = String(weeklyData[weeklyData.length - 1].date || `${weeklyData[weeklyData.length - 1].Year}-12-31`);
+    const isLatestEnd = activeSliceObj.isFull || !activeRes.endDate || String(activeRes.endDate) >= latestAllDate;
+    const periodPrefix = activeSliceObj.isFull ? '전체' : (isLatestEnd ? '최근' : '과거');
+    const periodText = `${periodPrefix} ${activeSliceObj.months}개월`;
     const dateRangeText = (activeRes.startDate && activeRes.endDate)
         ? `${activeRes.startDate} ~ ${activeRes.endDate}`
+        : '';
+    const sourceLabel = (currentValAlignRange && currentValAlignRange.sourceLabel && !syncBandPeriods)
+        ? currentValAlignRange.sourceLabel
         : '';
 
     const w = activeRes.winner;
@@ -689,17 +781,21 @@ function renderValuationAlignPanel(activeRangeOverride = null, singleChartIndex 
             tags.push(`<span class="val-tag-warn">⚠️ PER 역행 (r=${formatCorrValue(item.visRaw)})</span>`);
         }
 
+        const r2Str = item.r2 != null ? formatCorrValue(item.r2) : '-';
+        const revStr = item.rev != null ? formatCorrValue(item.rev) : '-';
+        const visLabel = item.key === 'DY' ? '역동행' : '선동행';
+        const visStr = item.visAligned != null ? formatCorrValue(item.visAligned) : '-';
+        const r2Cls = getValMetricGradeCls('r2', item.r2);
+        const revCls = getValMetricGradeCls('rev', item.rev);
+        const visCls = getValMetricGradeCls('vis', item.visAligned);
+
         let subMetricsStr = '';
         if (currentValAlignMode === 'fit') {
-            const r2Str = item.r2 != null ? formatCorrValue(item.r2) : '-';
-            const revStr = item.rev != null ? formatCorrValue(item.rev) : '-';
-            const visLabel = item.key === 'DY' ? '역동행' : '선동행';
-            const visStr = item.visAligned != null ? formatCorrValue(item.visAligned) : '-';
-            subMetricsStr = `설명력 R² <b>${r2Str}</b> · 회귀 <b>${revStr}</b> · ${visLabel} ${visStr}`;
+            subMetricsStr = `설명력 R² <b class="${r2Cls}">${r2Str}</b> · 회귀 <b class="${revCls}">${revStr}</b> · ${visLabel} <b class="${visCls}">${visStr}</b>`;
         } else {
-            const visLabel = item.key === 'DY' ? '주가↔배당률 역동행(-r)' : `주가↔${item.shortName} 상관계수`;
+            const visFullLbl = item.key === 'DY' ? '역동행(-r)' : `동행(r)`;
             const fitRef = item.fitScore != null ? `${item.fitScore.toFixed(1)}점` : '-';
-            subMetricsStr = `${visLabel} · 적합도 참고 <b>${fitRef}</b>`;
+            subMetricsStr = `${visFullLbl} <b class="${visCls}">${visStr}</b> · R² <b class="${r2Cls}">${r2Str}</b> · 회귀 <b class="${revCls}">${revStr}</b> · 적합도 <b>${fitRef}</b>`;
         }
         if (item.key === 'DY' && item.dyMedian != null) {
             subMetricsStr += ` · 중앙DY ${round2(item.dyMedian)}%`;
@@ -708,6 +804,11 @@ function renderValuationAlignPanel(activeRangeOverride = null, singleChartIndex 
         const scoreDisplay = item.eligible
             ? formatAlignPrimaryValue(currentValAlignMode, item.primaryVal)
             : (item.primaryVal != null ? `${formatAlignPrimaryValue(currentValAlignMode, item.primaryVal)} (참고)` : '제외');
+
+        const unit = item.key === 'DY' ? '%' : '배';
+        const curValStr = item.curVal != null ? `${round2(item.curVal)}${unit}` : '-';
+        const posLabel = isLatestEnd ? '현재' : '구간말';
+        const sig = item.signal || { cls: 'sig-muted', text: '-' };
 
         return `
             <div class="val-metric-card ${item.colorCls} ${isWinner ? 'is-winner' : ''} ${!item.eligible ? 'is-excluded' : ''}" onclick="scrollToBandCard('${item.cardId}')" title="클릭하면 아래 ${item.fullName} 차트로 이동합니다.">
@@ -722,6 +823,10 @@ function renderValuationAlignPanel(activeRangeOverride = null, singleChartIndex 
                     <span>${subMetricsStr}</span>
                     <span class="val-metric-jump">차트 이동 ↘</span>
                 </div>
+                <div class="val-metric-pos-row">
+                    <span>${posLabel} <b>${curValStr}</b> (${formatBandPosText(item.curPct)})</span>
+                    <span class="val-sig-badge ${sig.cls}">${sig.text}</span>
+                </div>
             </div>
         `;
     };
@@ -729,7 +834,7 @@ function renderValuationAlignPanel(activeRangeOverride = null, singleChartIndex 
     detailEl.innerHTML = `
         <div class="val-detail-headline">
             <div class="val-headline-main">
-                <span class="val-headline-period">현재 선택 (${periodText}${dateRangeText ? ' · ' + dateRangeText : ''}) 최적 주지표:</span>
+                <span class="val-headline-period">현재 선택 (${periodText}${dateRangeText ? ' · ' + dateRangeText : ''}${sourceLabel ? ' · ' + sourceLabel : ''}) 최적 주지표:</span>
                 ${winnerHeadlineHtml}
             </div>
             <span class="val-headline-note">${activeRes.summaryNote}</span>
@@ -740,6 +845,10 @@ function renderValuationAlignPanel(activeRangeOverride = null, singleChartIndex 
             ${renderMetricCard(activeRes.items.DY)}
         </div>
     `;
+
+    // 2.5 상단 슬림 고정 바(Sticky Compact Dock) 실시간 동기화
+    renderValStickyDock(activeRes, periodText, dateRangeText, sourceLabel, isLatestEnd);
+    initValStickyDockObserver();
 
     // 3. 개별 밴드 카드(10·11·12번) 툴바 배지 및 1위 카드 강조 갱신
     if (!syncBandPeriods && singleChartIndex == null) {
@@ -753,6 +862,147 @@ function renderValuationAlignPanel(activeRangeOverride = null, singleChartIndex 
         updateIndividualBandCardBadges(activeRes, singleChartIndex);
     }
 }
+
+function renderValStickyDock(activeRes, periodText, dateRangeText, sourceLabel, isLatestEnd) {
+    const dock = document.getElementById('valStickyDock');
+    const titleEl = document.getElementById('valDockTitle');
+    const periodEl = document.getElementById('valDockPeriod');
+    const winnerEl = document.getElementById('valDockWinner');
+    const cardsEl = document.getElementById('valDockCards');
+    const presetsEl = document.getElementById('valDockPresetBtns');
+    if (!dock || !cardsEl) return;
+
+    if (!activeRes || !activeRes.items) {
+        dock.classList.remove('is-visible');
+        return;
+    }
+
+    if (titleEl) titleEl.textContent = withCorpTag('🎯 방향성 진단');
+    if (periodEl) {
+        const srcSuffix = sourceLabel ? ` · ${sourceLabel}` : '';
+        periodEl.textContent = `${periodText}${dateRangeText ? ' (' + dateRangeText + ')' : ''}${srcSuffix}`;
+    }
+    if (winnerEl) {
+        const w = activeRes.winner;
+        winnerEl.textContent = w
+            ? `★ ${w.fullName} (${formatAlignPrimaryValue(activeRes.mode, w.primaryVal)})`
+            : '산출 불가';
+    }
+    if (presetsEl) {
+        presetsEl.querySelectorAll('.btn-period').forEach(btn => {
+            const p = btn.dataset.p;
+            const isAct = isLatestEnd && String(currentValAlignActivePeriod) === String(p);
+            btn.classList.toggle('active', isAct);
+        });
+    }
+
+    const order = [activeRes.items.PER, activeRes.items.PBR, activeRes.items.DY];
+    cardsEl.innerHTML = order.map(item => {
+        const isW = activeRes.winnerKey === item.key;
+        const shortLbl = item.key === 'DY' ? '배당률' : item.shortName;
+        const visLbl = item.key === 'DY' ? '역동행' : '선동행';
+        const scoreStr = item.eligible
+            ? formatAlignPrimaryValue(activeRes.mode, item.primaryVal)
+            : (item.primaryVal != null ? `${formatAlignPrimaryValue(activeRes.mode, item.primaryVal)}(참고)` : '제외');
+        const r2Str = item.r2 != null ? formatCorrValue(item.r2) : '-';
+        const revStr = item.rev != null ? formatCorrValue(item.rev) : '-';
+        const visStr = item.visAligned != null ? formatCorrValue(item.visAligned) : '-';
+        const r2Cls = getValMetricGradeCls('r2', item.r2);
+        const revCls = getValMetricGradeCls('rev', item.rev);
+        const visCls = getValMetricGradeCls('vis', item.visAligned);
+        const sig = item.signal || { cls: 'sig-muted', text: '-' };
+        const unit = item.key === 'DY' ? '%' : '배';
+        const curValStr = item.curVal != null ? `${round2(item.curVal)}${unit}` : '-';
+
+        return `
+            <div class="val-dock-mini ${isW ? 'is-winner' : ''} ${!item.eligible ? 'is-excluded' : ''}" onclick="scrollToBandCard('${item.cardId}')" title="${item.fullName} 차트로 한 화면 맞춤 이동">
+                <div class="val-dock-mini-r1">
+                    <span>
+                        <span class="val-dock-mini-name">${isW ? '★ ' : ''}${shortLbl}</span>
+                        <span class="val-dock-mini-score">${scoreStr}</span>
+                    </span>
+                    <span class="val-sig-badge ${sig.cls}">${sig.text}</span>
+                </div>
+                <div class="val-dock-mini-r2">
+                    <span>R² <b class="${r2Cls}">${r2Str}</b> · 회귀 <b class="${revCls}">${revStr}</b> · ${visLbl} <b class="${visCls}">${visStr}</b></span>
+                    <span class="val-dock-pos">${curValStr} (${formatBandPosText(item.curPct)})</span>
+                </div>
+            </div>
+        `;
+    }).join('');
+
+    updateValStickyDockVisibility();
+    syncValDockHeight();
+}
+
+function updateValStickyDockVisibility() {
+    const dock = document.getElementById('valStickyDock');
+    const tabVal = document.getElementById('tab-valuation');
+    const panel = document.getElementById('valAlignPanel');
+    if (!dock) return;
+
+    const isValTabVisible = !!(tabVal && tabVal.style.display !== 'none' && panel && panel.style.display !== 'none');
+    const hasData = !!(window.cleanWeeklyBandData && window.cleanWeeklyBandData.length >= 5);
+    const shouldShow = isValTabVisible && hasData && valPanelOutOfView && valDockPinned;
+
+    dock.classList.toggle('is-visible', shouldShow);
+    document.body.classList.toggle('val-dock-unpinned', !valDockPinned);
+}
+
+function syncValDockHeight() {
+    const dock = document.getElementById('valStickyDock');
+    if (!dock) return;
+    const h = dock.offsetHeight || (valDockCollapsed ? 38 : 92);
+    document.documentElement.style.setProperty('--val-dock-h', `${h}px`);
+}
+
+function initValStickyDockObserver() {
+    if (valDockObserver) return;
+    const panel = document.getElementById('valAlignPanel');
+    if (!panel || typeof IntersectionObserver === 'undefined') return;
+    // 풀 패널의 하단부가 화면 최상단(120px 이내)만 남았을 때(예: 10. PER 밴드로 이동 직후)도 즉시 슬림 고정 바 표시
+    valDockObserver = new IntersectionObserver((entries) => {
+        valPanelOutOfView = !entries[0].isIntersecting;
+        updateValStickyDockVisibility();
+    }, { rootMargin: '-120px 0px 0px 0px', threshold: 0.01 });
+    valDockObserver.observe(panel);
+}
+
+function toggleValDockPin() {
+    valDockPinned = !valDockPinned;
+    const dockBtn = document.getElementById('valDockPinBtn');
+    const topBtn = document.getElementById('valTopPinBtn');
+    if (dockBtn) {
+        dockBtn.textContent = valDockPinned ? '📌 고정 ON' : '📌 고정 OFF';
+        dockBtn.classList.toggle('active', valDockPinned);
+    }
+    if (topBtn) {
+        topBtn.textContent = valDockPinned ? '📌 상단 고정 ON' : '📌 상단 고정 OFF';
+        topBtn.classList.toggle('active', valDockPinned);
+    }
+    updateValStickyDockVisibility();
+    syncValDockHeight();
+    setTimeout(() => {
+        charts.forEach(c => c && c.resize());
+    }, 60);
+}
+
+function toggleValDockCollapse() {
+    valDockCollapsed = !valDockCollapsed;
+    const dock = document.getElementById('valStickyDock');
+    const btn = document.getElementById('valDockCollapseBtn');
+    if (dock) dock.classList.toggle('is-collapsed', valDockCollapsed);
+    if (btn) btn.textContent = valDockCollapsed ? '펼치기 ▼' : '접기 ▲';
+    syncValDockHeight();
+    setTimeout(() => {
+        charts.forEach(c => c && c.resize());
+    }, 60);
+}
+
+window.updateValStickyDockVisibility = updateValStickyDockVisibility;
+window.syncValDockHeight = syncValDockHeight;
+window.toggleValDockPin = toggleValDockPin;
+window.toggleValDockCollapse = toggleValDockCollapse;
 
 function setValAlignMode(mode) {
     if (mode !== 'fit' && mode !== 'visual') return;
@@ -778,7 +1028,8 @@ function selectAlignPeriod(months) {
 function scrollToBandCard(cardId) {
     const el = document.getElementById(cardId);
     if (!el) return;
-    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    syncValDockHeight();
+    el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     el.classList.remove('band-card-flash');
     void el.offsetWidth; // reflow to restart animation
     el.classList.add('band-card-flash');
@@ -963,7 +1214,7 @@ function applyCustomMonths(chartIndex) {
     setBandPeriod(chartIndex, val);
 }
 
-function updateBandPeriodUI(chartIndex, effectiveMonths, startDateStr, endDateStr, isFull) {
+function updateBandPeriodUI(chartIndex, effectiveMonths, startDateStr, endDateStr, isFull, isLatestEnd = true) {
     let prefix = chartIndex === 9 ? 'per'
         : (chartIndex === 10 ? 'pbr'
         : (chartIndex === 11 ? 'dy' : 'ep'));
@@ -975,7 +1226,8 @@ function updateBandPeriodUI(chartIndex, effectiveMonths, startDateStr, endDateSt
         if (isFull) {
             badge.textContent = `조회기간: 전체 ${effectiveMonths}개월 (${startDateStr} ~ ${endDateStr})`;
         } else {
-            badge.textContent = `조회기간: 최근 ${effectiveMonths}개월 (${startDateStr} ~ ${endDateStr})`;
+            let lbl = isLatestEnd ? '최근' : '과거';
+            badge.textContent = `조회기간: ${lbl} ${effectiveMonths}개월 (${startDateStr} ~ ${endDateStr})`;
         }
     }
     
@@ -989,7 +1241,7 @@ function updateBandPeriodUI(chartIndex, effectiveMonths, startDateStr, endDateSt
             let onclickText = btn.getAttribute('onclick') || '';
             if (isFull && onclickText.includes("'all'")) {
                 btn.classList.add('active');
-            } else if (!isFull && onclickText.includes(`, ${effectiveMonths})`)) {
+            } else if (!isFull && isLatestEnd && onclickText.includes(`, ${effectiveMonths})`)) {
                 btn.classList.add('active');
             } else {
                 btn.classList.remove('active');
@@ -1401,6 +1653,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
     // 윈도우 리사이즈 시 차트 리사이즈
     window.addEventListener('resize', () => {
+        syncValDockHeight();
         charts.forEach(c => c && c.resize());
     });
 
@@ -2353,8 +2606,9 @@ function renderCharts(viewData) {
 
                 let sStr = hData[startIdx].date || hData[startIdx].Year;
                 let eStr = hData[endIdx].date || hData[endIdx].Year;
+                let isLatestEnd = (endIdx >= hData.length - 1);
 
-                updateBandPeriodUI(13, isFull ? totalMonths : curMonths, sStr, eStr, isFull);
+                updateBandPeriodUI(13, isFull ? totalMonths : curMonths, sStr, eStr, isFull, isLatestEnd);
                 currentBandMonths[13] = isFull ? 'all' : curMonths;
 
                 let latestP = hData[hData.length - 1]['price'];
@@ -2393,7 +2647,9 @@ function renderCharts(viewData) {
                             startDate: sStr,
                             endDate: eStr,
                             months: isFull ? totalMonths : curMonths,
-                            isFull
+                            isFull,
+                            isLatestEnd,
+                            sourceLabel: '실적히스토리 기준'
                         };
                         renderValuationAlignPanel();
                     }
@@ -2453,18 +2709,22 @@ function renderCharts(viewData) {
                 
                 let sStr = activeBandData[startIdx].date || activeBandData[startIdx].Year;
                 let eStr = activeBandData[endIdx].date || activeBandData[endIdx].Year;
+                let isLatestEnd = (endIdx >= activeBandData.length - 1);
                 
-                updateBandPeriodUI(chartIndex, isFull ? totalMonths : curMonths, sStr, eStr, isFull);
+                updateBandPeriodUI(chartIndex, isFull ? totalMonths : curMonths, sStr, eStr, isFull, isLatestEnd);
                 currentBandMonths[chartIndex] = isFull ? 'all' : curMonths;
 
-                // 수동 슬라이더 줌 조작 시 밸류에이션 방향성 진단 패널 실시간 연동
+                // 수동 슬라이더 줌 조작(과거 구간 슬라이딩 포함) 시 밸류에이션 방향성 진단 패널 & 상단 고정 바 실시간 연동
                 if (!isSyncingZoom && (Date.now() - lastAlignPresetTrigger.ts) >= 250) {
+                    const srcLabel = chartIndex === 9 ? 'PER 기준' : (chartIndex === 10 ? 'PBR 기준' : '배당률 기준');
                     currentValAlignActivePeriod = isFull ? 'all' : curMonths;
                     currentValAlignRange = {
                         startDate: sStr,
                         endDate: eStr,
                         months: isFull ? totalMonths : curMonths,
-                        isFull
+                        isFull,
+                        isLatestEnd,
+                        sourceLabel: srcLabel
                     };
                     let singleIdx = syncBandPeriods ? null : chartIndex;
                     renderValuationAlignPanel(null, singleIdx);

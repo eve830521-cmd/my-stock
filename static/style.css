@@ -1831,3 +1831,271 @@ input:checked + .slider:before {
     color: #fbbf24;
     font-size: 0.84rem;
 }
+
+/* =========================================================
+   밸류에이션 탭: 상단 슬림 고정 바(Sticky Compact Dock) +
+   3지표 등급별 숫자 색상 + 5대 신호등 + 1화면 맞춤 레이아웃
+   ========================================================= */
+:root {
+    --val-dock-h: 92px;
+}
+
+.btn-val-manual {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: rgba(56, 189, 248, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.55);
+    color: #7dd3fc;
+    font-size: 0.76rem;
+    font-weight: 700;
+    text-decoration: none;
+    white-space: nowrap;
+    transition: all 0.16s;
+}
+.btn-val-manual:hover {
+    background: rgba(56, 189, 248, 0.28);
+    color: #f8fafc;
+}
+
+.btn-dock-ctl {
+    cursor: pointer;
+    padding: 3px 9px;
+    border-radius: 6px;
+    border: 1px solid #475569;
+    background: #1e293b;
+    color: #cbd5e1;
+    font-size: 0.75rem;
+    font-weight: 700;
+    white-space: nowrap;
+    transition: all 0.15s;
+}
+.btn-dock-ctl:hover {
+    border-color: #38bdf8;
+    color: #f8fafc;
+}
+.btn-dock-ctl.active {
+    background: rgba(2, 132, 199, 0.28);
+    border-color: #38bdf8;
+    color: #7dd3fc;
+}
+
+/* 3지표(설명력 R² · 회귀 rev · 선동행 vis) 등급별 숫자 색상 */
+.val-num-good { color: #34d399 !important; font-weight: 800; }  /* 🟢 우수 */
+.val-num-mid  { color: #fbbf24 !important; font-weight: 800; }  /* 🟡 보통 */
+.val-num-bad  { color: #f87171 !important; font-weight: 800; }  /* 🔴 위험·이탈·역행 */
+
+/* 5대 패턴 신호등 배지 */
+.val-sig-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 0.71rem;
+    font-weight: 800;
+    white-space: nowrap;
+    letter-spacing: -0.01em;
+}
+.val-sig-badge.sig-green  { background: rgba(16, 185, 129, 0.16); color: #34d399; border: 1px solid rgba(52, 211, 153, 0.45); }
+.val-sig-badge.sig-yellow { background: rgba(245, 158, 11, 0.16); color: #fbbf24; border: 1px solid rgba(251, 191, 36, 0.45); }
+.val-sig-badge.sig-red    { background: rgba(239, 68, 68, 0.16);  color: #f87171; border: 1px solid rgba(248, 113, 113, 0.45); }
+.val-sig-badge.sig-blue   { background: rgba(56, 189, 248, 0.14); color: #7dd3fc; border: 1px solid rgba(56, 189, 248, 0.40); }
+.val-sig-badge.sig-muted  { background: rgba(148, 163, 184, 0.14); color: #94a3b8; border: 1px solid rgba(148, 163, 184, 0.35); }
+
+/* 풀 패널 카드 하단 현재 백분위 + 신호등 바 */
+.val-metric-pos-row {
+    margin-top: 6px;
+    padding-top: 5px;
+    border-top: 1px dashed #334155;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.75rem;
+    color: #cbd5e1;
+}
+
+/* 스크롤 시 자동 나타나는 상단 슬림 고정 바 (Sticky Compact Dock) */
+.val-sticky-dock {
+    position: fixed;
+    top: 0;
+    left: 0;
+    right: 0;
+    z-index: 950;
+    background: rgba(11, 17, 32, 0.96);
+    backdrop-filter: blur(12px);
+    border-bottom: 2px solid #38bdf8;
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+    padding: 6px 18px;
+    transform: translateY(-115%);
+    opacity: 0;
+    pointer-events: none;
+    transition: transform 0.2s ease, opacity 0.2s ease;
+}
+.val-sticky-dock.is-visible {
+    transform: translateY(0);
+    opacity: 1;
+    pointer-events: auto;
+}
+.val-dock-inner {
+    max-width: 1680px;
+    margin: 0 auto;
+}
+.val-dock-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 5px;
+}
+.val-dock-left {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    flex-wrap: wrap;
+    font-size: 0.8rem;
+}
+.val-dock-title {
+    font-weight: 800;
+    color: #f8fafc;
+}
+.val-dock-period {
+    background: rgba(56, 189, 248, 0.14);
+    border: 1px solid rgba(56, 189, 248, 0.45);
+    color: #7dd3fc;
+    font-weight: 700;
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 0.74rem;
+}
+.val-dock-winner {
+    background: rgba(251, 191, 36, 0.15);
+    border: 1px solid rgba(251, 191, 36, 0.5);
+    color: #fde68a;
+    font-weight: 800;
+    padding: 1px 8px;
+    border-radius: 999px;
+    font-size: 0.75rem;
+}
+.val-dock-right {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    flex-wrap: wrap;
+}
+.val-dock-presets .btn-period {
+    padding: 2px 7px;
+    font-size: 0.73rem;
+}
+.val-dock-cards {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+}
+.val-dock-mini {
+    background: #131f37;
+    border: 1px solid #334155;
+    border-radius: 8px;
+    padding: 4px 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    cursor: pointer;
+    transition: border-color 0.15s, background-color 0.15s;
+}
+.val-dock-mini:hover {
+    border-color: #38bdf8;
+    background: #182744;
+}
+.val-dock-mini.is-winner {
+    border-color: #fbbf24;
+    background: linear-gradient(90deg, rgba(251, 191, 36, 0.09), #131f37 55%);
+}
+.val-dock-mini.is-excluded {
+    opacity: 0.72;
+}
+.val-dock-mini-r1 {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.78rem;
+}
+.val-dock-mini-name {
+    font-weight: 800;
+    color: #f8fafc;
+}
+.val-dock-mini-score {
+    font-weight: 800;
+    color: #38bdf8;
+    margin-left: 4px;
+}
+.val-dock-mini-r2 {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.72rem;
+    color: #cbd5e1;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.val-dock-pos {
+    color: #94a3b8;
+    font-weight: 700;
+    flex-shrink: 0;
+}
+
+/* 접힘 모드 (초슬림 1줄) */
+.val-sticky-dock.is-collapsed .val-dock-cards {
+    display: none;
+}
+.val-sticky-dock.is-collapsed .val-dock-top {
+    margin-bottom: 0;
+}
+
+/* ★ 1화면 맞춤: 밸류에이션 탭에서 [상단 고정 바 + 툴바 + 차트 + 구간바] 한 화면에 모두 표시 */
+#tab-valuation .band-card {
+    scroll-margin-top: calc(var(--val-dock-h, 94px) + 4px);
+}
+#tab-valuation .band-toolbar {
+    padding: 6px 14px;
+    gap: 6px;
+}
+#tab-valuation .band-toolbar-title {
+    font-size: 0.9rem;
+}
+#tab-valuation .period-badge {
+    font-size: 0.78rem;
+    padding: 2px 9px;
+}
+#tab-valuation .band-card .chart-box {
+    box-sizing: border-box;
+    padding: 10px 14px 6px;
+    height: calc(100vh - var(--val-dock-h, 94px) - 112px);
+    min-height: 360px;
+    max-height: 700px;
+}
+body.val-dock-unpinned #tab-valuation .band-card {
+    scroll-margin-top: 10px;
+}
+body.val-dock-unpinned #tab-valuation .band-card .chart-box {
+    height: calc(100vh - 108px);
+    min-height: 420px;
+    max-height: 760px;
+}
+
+@media (max-width: 1020px) {
+    .val-dock-cards {
+        grid-template-columns: 1fr;
+        gap: 4px;
+    }
+    .val-dock-presets {
+        display: none;
+    }
+}

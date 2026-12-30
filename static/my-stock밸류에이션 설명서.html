@@ -1,0 +1,926 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>my-stock 밸류에이션 설명서 — 12살 눈높이 실전 투자 가이드</title>
+<style>
+  :root {
+    --bg: #0b1120;
+    --bg-card: #131c31;
+    --bg-card-2: #1a2640;
+    --bg-header: rgba(11, 17, 32, 0.92);
+    --border: #2b3b5c;
+    --text: #e2e8f0;
+    --text-muted: #94a3b8;
+    --text-strong: #f8fafc;
+    --accent: #38bdf8;
+    --accent-soft: rgba(56, 189, 248, 0.14);
+    --green: #34d399;
+    --green-bg: rgba(16, 185, 129, 0.14);
+    --green-border: rgba(52, 211, 153, 0.45);
+    --yellow: #fbbf24;
+    --yellow-bg: rgba(245, 158, 11, 0.14);
+    --yellow-border: rgba(251, 191, 36, 0.45);
+    --red: #f87171;
+    --red-bg: rgba(239, 68, 68, 0.14);
+    --red-border: rgba(248, 113, 113, 0.45);
+    --purple: #c084fc;
+    --shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+  }
+  body.light-mode {
+    --bg: #f1f5f9;
+    --bg-card: #ffffff;
+    --bg-card-2: #f8fafc;
+    --bg-header: rgba(255, 255, 255, 0.94);
+    --border: #cbd5e1;
+    --text: #1e293b;
+    --text-muted: #475569;
+    --text-strong: #0f172a;
+    --accent: #0284c7;
+    --accent-soft: rgba(2, 132, 199, 0.10);
+    --green: #059669;
+    --green-bg: rgba(5, 150, 105, 0.10);
+    --green-border: rgba(5, 150, 105, 0.40);
+    --yellow: #b45309;
+    --yellow-bg: rgba(217, 119, 6, 0.11);
+    --yellow-border: rgba(217, 119, 6, 0.40);
+    --red: #dc2626;
+    --red-bg: rgba(220, 38, 38, 0.10);
+    --red-border: rgba(220, 38, 38, 0.40);
+    --purple: #7e22ce;
+    --shadow: 0 8px 22px rgba(15, 23, 42, 0.08);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    font-family: 'Pretendard', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.72;
+  }
+
+  /* 상단 고정 네비게이션 */
+  .topbar {
+    position: sticky;
+    top: 0;
+    z-index: 100;
+    background: var(--bg-header);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 20px;
+  }
+  .topbar-inner {
+    max-width: 1120px;
+    margin: 0 auto;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  .brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 800;
+    font-size: 1.05rem;
+    color: var(--text-strong);
+  }
+  .brand-badge {
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    border: 1px solid var(--accent);
+  }
+  .nav-links {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .nav-links a {
+    color: var(--text-muted);
+    text-decoration: none;
+    font-size: 0.82rem;
+    font-weight: 600;
+    padding: 5px 10px;
+    border-radius: 8px;
+    transition: all 0.16s;
+  }
+  .nav-links a:hover {
+    color: var(--text-strong);
+    background: var(--accent-soft);
+  }
+  .theme-btn {
+    cursor: pointer;
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    color: var(--text-strong);
+    padding: 5px 11px;
+    border-radius: 8px;
+    font-size: 0.8rem;
+    font-weight: 700;
+  }
+  .theme-btn:hover { border-color: var(--accent); color: var(--accent); }
+
+  /* 본문 컨테이너 */
+  .container {
+    max-width: 1120px;
+    margin: 0 auto;
+    padding: 28px 20px 80px;
+  }
+
+  /* 히어로 배너 */
+  .hero {
+    background: linear-gradient(135deg, rgba(56,189,248,0.16), rgba(16,185,129,0.10) 55%, rgba(192,132,252,0.12));
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    padding: 30px 28px;
+    margin-bottom: 26px;
+    box-shadow: var(--shadow);
+  }
+  .hero h1 {
+    margin: 0 0 10px;
+    font-size: 1.85rem;
+    color: var(--text-strong);
+    letter-spacing: -0.02em;
+  }
+  .hero p {
+    margin: 0;
+    color: var(--text-muted);
+    font-size: 0.98rem;
+  }
+  .hero-pills {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 16px;
+  }
+  .pill {
+    font-size: 0.78rem;
+    font-weight: 700;
+    padding: 4px 11px;
+    border-radius: 999px;
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    color: var(--text);
+  }
+
+  /* 섹션 카드 */
+  section.card {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 24px 26px;
+    margin-bottom: 24px;
+    box-shadow: var(--shadow);
+    scroll-margin-top: 76px;
+  }
+  .sec-tag {
+    display: inline-block;
+    font-size: 0.74rem;
+    font-weight: 800;
+    color: var(--accent);
+    background: var(--accent-soft);
+    padding: 3px 10px;
+    border-radius: 999px;
+    margin-bottom: 8px;
+  }
+  h2 {
+    margin: 0 0 14px;
+    font-size: 1.32rem;
+    color: var(--text-strong);
+    letter-spacing: -0.01em;
+  }
+  h3 {
+    margin: 18px 0 10px;
+    font-size: 1.05rem;
+    color: var(--text-strong);
+  }
+  p { margin: 0 0 12px; }
+
+  /* 그리드 & 박스 */
+  .grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 14px;
+    margin-top: 12px;
+  }
+  .grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    margin-top: 12px;
+  }
+  @media (max-width: 860px) {
+    .grid-3, .grid-2 { grid-template-columns: 1fr; }
+  }
+  .sub-box {
+    background: var(--bg-card-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px 18px;
+  }
+  .sub-box h4 {
+    margin: 0 0 8px;
+    font-size: 0.98rem;
+    color: var(--text-strong);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  /* 콜아웃 */
+  .callout {
+    border-radius: 12px;
+    padding: 14px 18px;
+    margin: 14px 0;
+    border-left: 4px solid var(--accent);
+    background: var(--accent-soft);
+  }
+  .callout.green { border-left-color: var(--green); background: var(--green-bg); }
+  .callout.yellow { border-left-color: var(--yellow); background: var(--yellow-bg); }
+  .callout.red { border-left-color: var(--red); background: var(--red-bg); }
+  .callout strong { color: var(--text-strong); }
+
+  /* 스텝 리스트 */
+  .steps {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    margin: 12px 0;
+  }
+  .step-item {
+    display: flex;
+    gap: 14px;
+    align-items: flex-start;
+    background: var(--bg-card-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 14px 16px;
+  }
+  .step-num {
+    flex-shrink: 0;
+    width: 30px;
+    height: 30px;
+    border-radius: 50%;
+    background: var(--accent);
+    color: #0b1120;
+    font-weight: 900;
+    font-size: 0.88rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin-top: 2px;
+  }
+  .step-body strong { color: var(--text-strong); }
+
+  /* 테이블 */
+  .table-wrap {
+    overflow-x: auto;
+    margin: 14px 0;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.88rem;
+  }
+  th, td {
+    padding: 11px 13px;
+    border-bottom: 1px solid var(--border);
+    text-align: left;
+    vertical-align: middle;
+  }
+  th {
+    background: var(--bg-card-2);
+    color: var(--text-strong);
+    font-weight: 700;
+    white-space: nowrap;
+  }
+  tr:last-child td { border-bottom: none; }
+  .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .center { text-align: center; }
+
+  /* 등급 색상 배지 & 숫자 */
+  .grade-good-num { color: var(--green); font-weight: 800; }
+  .grade-mid-num  { color: var(--yellow); font-weight: 800; }
+  .grade-bad-num  { color: var(--red); font-weight: 800; }
+
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 0.78rem;
+    font-weight: 800;
+    white-space: nowrap;
+  }
+  .badge-green  { background: var(--green-bg); color: var(--green); border: 1px solid var(--green-border); }
+  .badge-yellow { background: var(--yellow-bg); color: var(--yellow); border: 1px solid var(--yellow-border); }
+  .badge-red    { background: var(--red-bg); color: var(--red); border: 1px solid var(--red-border); }
+  .badge-blue   { background: var(--accent-soft); color: var(--accent); border: 1px solid var(--accent); }
+
+  /* 시뮬레이터 */
+  .sim-panel {
+    background: var(--bg-card-2);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 20px;
+    margin-top: 12px;
+  }
+  .preset-row {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-bottom: 16px;
+  }
+  .preset-btn {
+    cursor: pointer;
+    padding: 6px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    color: var(--text);
+    font-size: 0.8rem;
+    font-weight: 700;
+    transition: all 0.16s;
+  }
+  .preset-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .sim-inputs {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+    margin-bottom: 16px;
+  }
+  @media (max-width: 820px) { .sim-inputs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  .field label {
+    display: block;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--text-muted);
+    margin-bottom: 5px;
+  }
+  .field input, .field select {
+    width: 100%;
+    padding: 8px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--bg-card);
+    color: var(--text-strong);
+    font-size: 0.92rem;
+    font-weight: 700;
+  }
+  .sim-result {
+    background: var(--bg-card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px 18px;
+  }
+  .sim-result-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 10px;
+  }
+  .sim-metrics-inline {
+    display: flex;
+    gap: 14px;
+    flex-wrap: wrap;
+    font-size: 0.92rem;
+  }
+  .footer-note {
+    text-align: center;
+    color: var(--text-muted);
+    font-size: 0.82rem;
+    margin-top: 26px;
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      📘 my-stock 밸류에이션 설명서
+      <span class="brand-badge">버핏 12살 눈높이 실전판</span>
+    </div>
+    <nav class="nav-links">
+      <a href="#sec-core">핵심답변</a>
+      <a href="#sec-analogy">쉬운비유</a>
+      <a href="#sec-period">24개월 원리</a>
+      <a href="#sec-samsung">삼성화재 해부</a>
+      <a href="#sec-diverge">60M vs 36M</a>
+      <a href="#sec-grades">3지표 색상표</a>
+      <a href="#sec-matrix">5대 매매조합</a>
+      <a href="#sec-rebal">3년 리밸런싱</a>
+      <a href="#sec-sim">🧪 3초 진단기</a>
+      <button type="button" class="theme-btn" id="themeToggleBtn" onclick="toggleTheme()">☀️ 라이트</button>
+    </nav>
+  </div>
+</header>
+
+<main class="container">
+
+  <!-- 히어로 -->
+  <div class="hero">
+    <h1>🎯 my-stock 밸류에이션 밴드 &amp; 주가 방향성 진단 완벽 설명서</h1>
+    <p>
+      “24개월 배당수익률 1위가 24개월 주기로 투자하라는 뜻인가요?” · “삼성화재는 왜 60개월 PBR로 보면 매번 고평가인가요?” · “설명력·회귀·선동행으로 매수·관망·매도를 어떻게 결정하나요?”<br>
+      어려운 금융 수학 없이 <strong>12살 아이도 이해할 수 있는 비유와 모든 중간 단계, 실제 my-stock 데이터</strong>로 끝까지 정리한 실전 매뉴얼입니다.
+    </p>
+    <div class="hero-pills">
+      <span class="pill">기준 시스템: My Stock 밸류에이션 탭 (주봉 TTM)</span>
+      <span class="pill">목표 호흡: 3년(36개월) 주기 리밸런싱</span>
+      <span class="pill">독립 실행 HTML (외부 파일 의존 없음)</span>
+    </div>
+  </div>
+
+  <!-- 1. 한 줄 핵심 답변 -->
+  <section class="card" id="sec-core">
+    <span class="sec-tag">STEP 1 · 한 줄 핵심 답변</span>
+    <h2>가장 먼저 머리에 새겨야 할 4가지 진실</h2>
+    <div class="grid-2">
+      <div class="sub-box">
+        <h4>❌ 오해 1: “24개월 배당수익률 1위 = 24개월 주기로 매매?”</h4>
+        <p><strong>아닙니다!</strong> `24개월`은 투자 주기가 아니라 <strong>“최근 24개월 과거 성적표를 펼쳐놓고 보니, 그 기간 주가를 가장 잘 설명한 잣대가 배당수익률이었다”</strong>는 <strong>관찰 창(거울 크기)</strong>입니다.</p>
+      </div>
+      <div class="sub-box">
+        <h4>🔍 오해 2: “삼성화재 60개월 PBR이 계속 고평가인 이유?”</h4>
+        <p>2023년 이후 삼성화재의 <strong>돈 버는 힘(ROE)이 7% → 13%로 2배 가까이 점프</strong>했는데, 60개월(5년) 밴드는 여전히 <strong>키 작던 옛날(PBR 0.5배 시절) 기억</strong>을 끌어안고 있어 생긴 <strong>체급 상승 착시</strong>입니다.</p>
+      </div>
+      <div class="sub-box">
+        <h4>⚖️ 해법 3: “60개월은 PBR, 36개월은 PER처럼 지표가 다를 때?”</h4>
+        <p>먼저 <strong>`선동행(vis) &lt; 0`인 가짜 1위</strong>를 버립니다. 둘 다 정상이면 박빙일 때 <strong>교집합(둘 다 쌀 때 매수)</strong>, 36개월이 압승이면 <strong>36개월=메인 운전대 · 60개월=하방 안전벨트</strong>로 역할을 나눕니다.</p>
+      </div>
+      <div class="sub-box">
+        <h4>🚦 해법 4: “설명력 · 회귀 · 선동행으로 매수·매도 결정법?”</h4>
+        <p>세 숫자는 “지금 사라/팔라”가 아니라 <strong>“이 신호등(밴드)이 고장 안 났는지 검사하는 품질표”</strong>입니다. 반드시 <strong>[세 지표 품질] × [현재 주가 밴드 위치(하위10%/상위10%)]</strong>를 조합해 행동합니다.</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- 2. 12살 눈높이 비유 -->
+  <section class="card" id="sec-analogy">
+    <span class="sec-tag">STEP 2 · 친숙한 비유 (12살 눈높이)</span>
+    <h2>자동차 계기판과 성장기 아이의 옷 치수표</h2>
+    <div class="grid-3">
+      <div class="sub-box">
+        <h4>🚗 설명력 (R²) = 엔진 힘</h4>
+        <p>회사가 실제로 버는 돈(이익·자산·배당)이라는 <strong>엔진</strong>이 주가라는 자동차를 진짜로 끌고 가고 있는지 보여줍니다.</p>
+        <p><span class="grade-good-num">+0.40 이상</span>이면 튼튼한 엔진, <span class="grade-bad-num">0 이하</span>면 엔진 없이 언덕을 굴러가는 상태입니다.</p>
+      </div>
+      <div class="sub-box">
+        <h4>🪀 회귀 (rev) = 고무줄 탄성</h4>
+        <p>주가가 밴드 밖으로 튀어나갔을 때 <strong>약 3개월(13주) 안에 가운데로 다시 당겨오는 고무줄 힘</strong>입니다.</p>
+        <p><span class="grade-good-num">+0.30 이상</span>이면 팽팽한 고무줄(하단 매수·상단 매도 잘 먹힘), <span class="grade-bad-num">0 이하</span>면 고무줄이 끊어져 로켓 발사(또는 추락) 중입니다.</p>
+      </div>
+      <div class="sub-box">
+        <h4>🎡 선동행 (vis) = 핸들 일치도</h4>
+        <p>차트에서 지표 선(핸들)과 주가 선(바퀴)이 <strong>같은 방향으로 정직하게 움직이는지</strong> 확인합니다.</p>
+        <p><span class="grade-good-num">+0.70 이상</span>이면 정직한 핸들, <span class="grade-bad-num">0 미만(⚠️ 역행)</span>이면 오른쪽으로 돌렸는데 왼쪽으로 가는 고장 난 핸들입니다!</p>
+      </div>
+    </div>
+    <div class="callout yellow" style="margin-top:16px;">
+      <strong>👕 성장기 아이 옷 치수표 비유 (리레이팅 착시):</strong>
+      초등 1~5학년 때 키 130cm · 몸무게 30kg이던 아이가 6학년이 되어 <strong>키 160cm로 쑥 크고(ROE 7% → 13%)</strong> 근육이 붙어 45kg이 됐습니다.
+      그런데 <strong>“지난 5년 평균이 30kg이니까 45kg은 심각한 비만(고평가)이야!”</strong>라고 판정하면 틀립니다. <strong>키(돈 버는 힘)가 커졌으면 정상 몸무게 기준표(적정 PBR)도 같이 올라가야</strong> 맞습니다.
+    </div>
+  </section>
+
+  <!-- 3. 24개월 = 투자주기 오해 풀기 -->
+  <section class="card" id="sec-period">
+    <span class="sec-tag">STEP 3 · 방향성 진단의 진짜 원리</span>
+    <h2>my-stock 방향성 진단이 점수를 계산하는 4단계 과정</h2>
+    <p><code>my-stock</code> 내부 엔진(<code>chart_render.js</code>)은 6·12·24·36·60개월·전체 구간마다 정확히 아래 4단계를 거쳐 0~100점 <strong>적합도</strong>를 산출합니다.</p>
+    <div class="steps">
+      <div class="step-item">
+        <div class="step-num">1</div>
+        <div class="step-body">
+          <strong>관찰 창 자르기 (Window):</strong> 오늘 기준 뒤로 6개월, 12개월, 24개월, 36개월, 60개월, 전체 주봉 데이터를 각각 잘라냅니다. 여기서 <code>24개월</code>은 “2년 주기로 매매하라”가 아니라 <strong>“최근 2년간 시장이 어떤 잣대로 이 종목을 평가했는지 보는 거울”</strong>입니다.
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num">2</div>
+        <div class="step-body">
+          <strong>설명력(R²) 계산 — 가중치 55%:</strong> 주가가 움직인 폭과 지표(PER·PBR·배당수익률)가 움직인 폭을 로그 분산으로 비교합니다(<code>1 - Var(log 지표) / Var(log 주가)</code>). 실적과 주가가 함께 움직여 지표가 밴드 안에 잘 머물수록 점수가 높습니다.
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num">3</div>
+        <div class="step-body">
+          <strong>평균회귀력(rev) 계산 — 가중치 45%:</strong> 지표가 낮을 때 <strong>4주(6M) · 8주(12M) · 13주(24M 이상, 약 1분기) 뒤 주가가 실제로 올랐는지</strong> 상관계수를 잽니다. 미래 수익률 측정 간격이 24개월이 아니라 <strong>13주(약 3개월)</strong>이므로, 기간 버튼을 투자 주기로 오해하면 안 됩니다.
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num">4</div>
+        <div class="step-body">
+          <strong>적합도(0~100점) 합산 &amp; 1위 선정:</strong> <code>(0.55 × R² + 0.45 × rev + 1) × 50</code>으로 점수를 매깁니다. 단, 구간 중앙 배당수익률이 <strong>1.5% 미만</strong>이면 배당수익률은 1위 판정에서 자동 제외됩니다.
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 4. 삼성화재 실제 사례 해부 -->
+  <section class="card" id="sec-samsung">
+    <span class="sec-tag">STEP 4 · 실제 데이터 해부</span>
+    <h2>삼성화재 60개월 PBR은 왜 과거 전 구간에서 ‘고평가’로 떴을까?</h2>
+    <p><code>my-stock</code>에 저장된 <strong>삼성화재해상보험</strong> 실제 주봉 데이터를 연도별로 펼쳐 보면, 왜 3년 반 내내 고평가 경보가 울렸는데 주가는 20만 원에서 60만 원으로 3배 올랐는지 100% 투명하게 드러납니다.</p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>시점</th>
+            <th class="num">주가</th>
+            <th class="num">주당순자산(BPS)</th>
+            <th class="num">실제 PBR</th>
+            <th class="num">ROE (돈 버는 힘)</th>
+            <th class="center">직전 60개월 PBR 밴드<br><small>(하10% / 중앙 / 상10%)</small></th>
+            <th class="center">60개월 기준 위치</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>2016~2022년</strong></td>
+            <td class="num">19.5~26.9만 원</td>
+            <td class="num">38.8만 원</td>
+            <td class="num">0.50~0.69배</td>
+            <td class="num">7.3%</td>
+            <td class="center">0.47 / 0.56~0.66 / 0.72배</td>
+            <td class="center"><span class="badge badge-green">저평가~보통</span></td>
+          </tr>
+          <tr>
+            <td><strong>2023년 말</strong></td>
+            <td class="num">263,000원</td>
+            <td class="num">372,601원</td>
+            <td class="num">0.71배</td>
+            <td class="num"><span class="grade-good-num">13.3% (체급 점프!)</span></td>
+            <td class="center">0.47 / 0.55 / 0.77배</td>
+            <td class="center"><span class="badge badge-yellow">79.7% (고평가!)</span></td>
+          </tr>
+          <tr>
+            <td><strong>2024년 말</strong></td>
+            <td class="num">365,000원</td>
+            <td class="num">405,964원</td>
+            <td class="num">0.90배</td>
+            <td class="num"><span class="grade-good-num">12.6% (유지)</span></td>
+            <td class="center">0.47 / 0.55 / 0.85배</td>
+            <td class="center"><span class="badge badge-red">96.6% (극단 고평가!)</span></td>
+          </tr>
+          <tr>
+            <td><strong>2025년 말</strong></td>
+            <td class="num">491,500원</td>
+            <td class="num">469,430원</td>
+            <td class="num">1.05배</td>
+            <td class="num"><span class="grade-good-num">10.6%</span></td>
+            <td class="center">0.50 / 0.72 / 1.05배</td>
+            <td class="center"><span class="badge badge-red">90.8% (극단 고평가!)</span></td>
+          </tr>
+          <tr>
+            <td><strong>2026년 2Q</strong></td>
+            <td class="num">636,000원</td>
+            <td class="num">606,238원</td>
+            <td class="num">1.05배</td>
+            <td class="num">9%대</td>
+            <td class="center">0.50 / 0.78 / 1.05배</td>
+            <td class="center"><span class="badge badge-red">90%+ (고평가!)</span></td>
+          </tr>
+          <tr>
+            <td><strong>2026년 12월</strong></td>
+            <td class="num">601,000원</td>
+            <td class="num"><strong>800,288원</strong></td>
+            <td class="num">0.75배</td>
+            <td class="num">6.6% <small>(자본 급증)</small></td>
+            <td class="center">0.52 / 0.82 / 1.08배</td>
+            <td class="center"><span class="badge badge-blue">40.5% (갑자기 보통)</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="steps">
+      <div class="step-item">
+        <div class="step-num">1</div>
+        <div class="step-body"><strong>체급 점프 (리레이팅):</strong> 2023년 IFRS17 전환 + 이익 급증(EPS 2.8만 → 4.7~5.2만 원) + 밸류업으로 ROE가 7.3% → 13.3%로 뛰었습니다.</div>
+      </div>
+      <div class="step-item">
+        <div class="step-num">2</div>
+        <div class="step-body"><strong>옛날 5년 기억의 덫:</strong> 60개월 PBR 밴드는 2019~2022년 저수익(PBR 0.5배) 기억을 5년 치나 끌어안고 있어 2023~2026년 상반기까지 매번 “고평가!” 경고를 울렸습니다.</div>
+      </div>
+      <div class="step-item">
+        <div class="step-num">3</div>
+        <div class="step-body"><strong>회귀력 마이너스의 경고:</strong> 60개월 PBR 속살을 보면 <code>설명력 R² = +0.54</code>로 높지만 <strong><code>회귀 rev = -0.07</code>(마이너스!)</strong>입니다. 즉 “비싸져도 떨어지지 않고 뚫고 올라가는 추세장”이라는 증거였습니다.</div>
+      </div>
+      <div class="step-item">
+        <div class="step-num">4</div>
+        <div class="step-body"><strong>보험사 BPS 회계 출렁임:</strong> 2026년 하반기 보유자산 평가이익 등으로 BPS가 46.9만 → 80.0만 원으로 급증하면서 PBR만 뚝 떨어졌습니다. 금융·보험사는 <strong>PBR 단독 금지, 반드시 ROE·PER·배당수익률과 교차 확인</strong>해야 합니다.</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 5. 60개월 vs 36개월 지표가 다를 때 -->
+  <section class="card" id="sec-diverge">
+    <span class="sec-tag">STEP 5 · 기간별 지표 불일치 해법</span>
+    <h2>60개월 1위는 PBR, 36개월 1위는 PER처럼 다를 때 3단계 처리법</h2>
+    <div class="steps">
+      <div class="step-item">
+        <div class="step-num">1</div>
+        <div class="step-body">
+          <strong>1단계 — 가짜 1위(<code>선동행 vis &lt; 0</code>) 먼저 탈락시키기:</strong><br>
+          <em>실제 예 — 이오테크닉스:</em> 36M PER이 79.6점으로 60M PBR(62.7점)을 압도하지만, 36M PER의 <strong>선동행이 <span class="grade-bad-num">-0.12 (⚠️ PER 역행)</span></strong>입니다. 시클리컬 실적 급등락 착시이므로 가짜 1위는 버리고 <strong>정직한 60M PBR(vis +0.99)</strong>을 메인으로 씁니다.
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num">2</div>
+        <div class="step-body">
+          <strong>2단계 — 둘 다 정상(<code>vis &gt; 0</code>)이면 점수 차이로 역할 분담:</strong><br>
+          • <strong>5점 이내 박빙</strong> (<em>예: 리노공업</em> 60M PBR 75.2점 vs 36M PER 75.1점) → <strong>교집합 전략!</strong> 둘 다 중앙값 이하(가능하면 하위 20%)로 쌀 때만 매수, 둘 다 상단일 때 매도.<br>
+          • <strong>36개월이 7~10점 이상 압승</strong> (<em>예: 삼성증권</em> 60M PBR 66.6점 → 36M PER 75.4점) → 최근 3년간 시장 평가 기준이 이익(PER)으로 이동한 것입니다. <strong>36M PER = 메인 운전대</strong>, <strong>60M PBR = 하방 안전벨트</strong>(PER이 싸도 PBR이 역사적 천장이면 비중 축소)로 조합합니다.
+        </div>
+      </div>
+      <div class="step-item">
+        <div class="step-num">3</div>
+        <div class="step-body">
+          <strong>3단계 — 60개월 1위가 36개월보다 압승일 때:</strong><br>
+          <em>실제 예 — 삼성화재:</em> 60M PER 76.3점(<code>rev +0.32, vis +0.93</code>) vs 36M PBR 69.2점(<code>rev +0.16, vis +0.18</code>). 단기 자본 변동으로 36M PBR이 흔들린 것이므로 <strong>60M PER을 메인</strong>으로 씁니다.
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 6. 3지표 색상 등급표 -->
+  <section class="card" id="sec-grades">
+    <span class="sec-tag">STEP 6 · 3지표 색상 등급 기준표</span>
+    <h2>설명력(R²) · 회귀(rev) · 선동행(vis) 신호등 색상표</h2>
+    <p>아래 색상 기준은 <code>my-stock</code> 밸류에이션 탭 상단 고정 바의 숫자 색상 코딩에 그대로 적용되는 공식 기준입니다.</p>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>지표 (비유)</th>
+            <th>🟢 우수 (초록 · 믿고 사용)</th>
+            <th>🟡 보통 (노랑 · 보조/분할)</th>
+            <th>🔴 위험·이탈 (빨강 · 단독 금지)</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>설명력 <code>R²</code></strong><br><small>자동차 엔진 힘</small></td>
+            <td><span class="grade-good-num">+0.40 이상</span><br>실적·자본이 주가를 단단히 견인</td>
+            <td><span class="grade-mid-num">+0.10 ~ +0.39</span><br>실적과 시장 심리가 반반 섞임</td>
+            <td><span class="grade-bad-num">0.00 이하 (마이너스)</span><br>실적과 무관한 급등락·회계 왜곡</td>
+          </tr>
+          <tr>
+            <td><strong>회귀 <code>rev</code></strong><br><small>고무줄 탄성 (핵심!)</small></td>
+            <td><span class="grade-good-num">+0.30 이상</span><br>하단 매수·상단 매도가 칼같이 먹힘</td>
+            <td><span class="grade-mid-num">+0.10 ~ +0.29</span><br>느슨한 파동 (분할·장기 대응)</td>
+            <td><span class="grade-bad-num">0.00 이하 (마이너스)</span><br>고무줄 끊어짐 (추세 돌파 or 추락)</td>
+          </tr>
+          <tr>
+            <td><strong>선동행 <code>vis</code></strong><br><small>핸들과 바퀴 일치도</small></td>
+            <td><span class="grade-good-num">+0.70 이상</span><br>차트 눈대중과 실제 밸류가 정직하게 일치</td>
+            <td><span class="grade-mid-num">+0.30 ~ +0.69</span><br>실적 변화 동반 정상 동행</td>
+            <td><span class="grade-bad-num">0.00 미만 (⚠️ 역행)</span><br>주가와 지표가 반대로 움직임 (폐기!)</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 7. 5대 매수·관망·매도 조합표 -->
+  <section class="card" id="sec-matrix">
+    <span class="sec-tag">STEP 7 · 실전 매매 5대 패턴</span>
+    <h2>[방향성 진단 3지표] × [현재 밴드 위치] → 매수 · 관망 · 매도 조합표</h2>
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th>패턴</th>
+            <th>방향성 진단 3지표 조건</th>
+            <th>현재 밴드 위치</th>
+            <th class="center">최종 행동</th>
+            <th>실제 my-stock 사례 &amp; 핵심 이유</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><strong>패턴 1</strong><br>황금 박스권 바닥</td>
+            <td>적합도 70점+<br>R² <span class="grade-good-num">≥ +0.40</span> · rev <span class="grade-good-num">≥ +0.30</span> · vis <span class="grade-good-num">≥ +0.60</span></td>
+            <td><strong>하위 10~20%</strong><br><small>(배당률은 상위 10~20%)</small></td>
+            <td class="center"><span class="badge badge-green">🟢 적극 분할 매수</span></td>
+            <td><strong>리노공업 60M PBR</strong> (75.2점, R² +0.54, rev +0.46, vis +0.92)<br>엔진·고무줄·핸들 3박자 완벽! 가장 안전한 매수 구간.</td>
+          </tr>
+          <tr>
+            <td><strong>패턴 2</strong><br>느슨한 고무줄 바닥</td>
+            <td>적합도 55~69점<br>R² <span class="grade-mid-num">≥ +0.20</span> · rev <span class="grade-mid-num">+0.05~+0.25</span> · vis <span class="grade-good-num">≥ +0.70</span></td>
+            <td><strong>하위 10% 부근</strong></td>
+            <td class="center"><span class="badge badge-green">🟢🟡 장기 분할 매수</span></td>
+            <td><strong>삼성전자 60M PBR</strong> (62.2점, R² +0.39, rev +0.06, vis +0.97)<br>바닥은 맞지만 고무줄이 약해 오래 길 수 있음. 몰빵 금지, 3~4회 분할!</td>
+          </tr>
+          <tr>
+            <td><strong>패턴 3</strong><br>고장 난 핸들 / 엔진 꺼짐</td>
+            <td>vis <span class="grade-bad-num">&lt; 0 (역행)</span> 또는<br>R² <span class="grade-bad-num">&lt; 0</span> 또는 적합도 50 미만</td>
+            <td>상단·하단 <strong>무관</strong></td>
+            <td class="center"><span class="badge badge-yellow">🟡 관망 (지표 폐기)</span></td>
+            <td><strong>LG생활건강</strong> (60M PER vis -0.25) / <strong>이오테크닉스</strong> (36M PER vis -0.12)<br>계기판 고장 상태. 다른 정상 지표와 실적 바닥 확인 전까지 관망!</td>
+          </tr>
+          <tr>
+            <td><strong>패턴 4</strong><br>끊어진 고무줄 천장<br><small>(가짜 고평가)</small></td>
+            <td>R² <span class="grade-good-num">≥ +0.40</span> (실적 탄탄)<br><strong>rev <span class="grade-bad-num">≤ 0</span></strong> (고무줄 끊어짐) · vis ≥ +0.40</td>
+            <td><strong>상위 10~20%</strong></td>
+            <td class="center"><span class="badge badge-yellow">🟡 보유 유지 (소량 익절)</span></td>
+            <td><strong>삼성화재 60M PBR</strong> (63.3점, R² +0.54, rev -0.07)<br>체급(ROE)이 커지며 뚫고 올라가는 리레이팅! 전량 매도 금지, 타 지표 과열까지 보유.</td>
+          </tr>
+          <tr>
+            <td><strong>패턴 5</strong><br>팽팽한 고무줄 천장<br><small>(진짜 고평가)</small></td>
+            <td>적합도 65점+ · R² <span class="grade-mid-num">≥ +0.30</span><br><strong>rev <span class="grade-good-num">≥ +0.25</span></strong> · vis ≥ +0.50</td>
+            <td><strong>상위 10% 돌파</strong><br>+ 타 지표 동반 과열</td>
+            <td class="center"><span class="badge badge-red">🔴 분할 매도 (수확)</span></td>
+            <td><strong>삼성화재 2026.12 60M PER</strong> (76.3점, R² +0.70, rev +0.32, vis +0.93)<br>PER 11.61배(상위10% 11.03배 돌파) + 배당률 3.46% 축소 → 리밸런싱 수확!</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- 8. 3년 리밸런싱 5단계 & 3초 암산 공식 -->
+  <section class="card" id="sec-rebal">
+    <span class="sec-tag">STEP 8 · 3년 리밸런싱 실행 공식</span>
+    <h2>3년 주기 리밸런싱 5단계 &amp; 3초 암산 공식</h2>
+    <div class="grid-2">
+      <div class="sub-box">
+        <h4>📅 3년 리밸런싱 5단계 루틴</h4>
+        <p><strong>1. 창 선택:</strong> 6·12M 노이즈는 무시하고 <strong>36M + 60M + 전체</strong> 3개 창만 봅니다.</p>
+        <p><strong>2. 품질 검사:</strong> <code>vis &gt; 0</code>인지, <code>rev</code>가 플러스(박스권)인지 마이너스(추세돌파)인지 먼저 봅니다.</p>
+        <p><strong>3. 3중 교차검증:</strong> PBR만 보지 말고 <strong>ROE(체급) + PER(이익) + 배당수익률(현금)</strong>을 같이 봅니다.</p>
+        <p><strong>4. 3색 신호등:</strong> 🟢(하위 10~20% + 실적 건재) 투입 · 🟡(체급 상승 가짜 고평가) 보유 · 🔴(2개 이상 지표 동시 과열) 수확.</p>
+        <p><strong>5. 반기 점검:</strong> 달력 3년 고정보다 <strong>연 1~2회 실적 확정 후</strong> 🔴 종목에서 🟢 종목으로 자금을 이동합니다.</p>
+      </div>
+      <div class="sub-box">
+        <h4>⚡ 화면 보자마자 끝내는 3초 암산 공식</h4>
+        <div class="callout red" style="margin:8px 0; padding:10px 14px;">
+          <strong>1초 차 (<code>vis</code>):</strong> 선동행 &lt; 0 (역행)인가? → <strong>예면 즉시 그 지표 버리고 관망!</strong>
+        </div>
+        <div class="callout green" style="margin:8px 0; padding:10px 14px;">
+          <strong>2초 차 (<code>R² + rev</code>):</strong> R² ≥ +0.30 &amp; rev ≥ +0.25면 <strong>고무줄 밴드 매매 OK!</strong> (단, rev ≤ 0이면 추세 돌파형 → 상단 전량 매도 금지)
+        </div>
+        <div class="callout yellow" style="margin:8px 0; padding:10px 14px;">
+          <strong>3초 차 (밴드 위치):</strong> 살 때는 <strong>하위 10~20% + 60M 안전벨트 확인</strong>, 팔 때는 <strong>상위 10% + 타 지표 동반 과열</strong>에서 분할 익절!
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- 9. 인터랙티브 3초 자가진단 시뮬레이터 -->
+  <section class="card" id="sec-sim">
+    <span class="sec-tag">STEP 9 · 인터랙티브 연습 도구</span>
+    <h2>🧪 실전 3초 자가진단 시뮬레이터</h2>
+    <p><code>my-stock</code> 화면에 나온 숫자를 입력하거나 아래 실제 종목 프리셋을 눌러, 색상 코딩과 5대 패턴 신호등 판정을 바로 연습해 보세요.</p>
+
+    <div class="sim-panel">
+      <div class="preset-row">
+        <button type="button" class="preset-btn" onclick="applyPreset(0.54, 0.46, 0.92, 15, false, '리노공업 60M PBR 바닥 가정')">🟢 리노공업 (황금바닥)</button>
+        <button type="button" class="preset-btn" onclick="applyPreset(0.39, 0.06, 0.97, 12, false, '삼성전자 60M PBR 바닥 가정')">🟢🟡 삼성전자 (느슨한바닥)</button>
+        <button type="button" class="preset-btn" onclick="applyPreset(0.49, 0.72, -0.12, 20, false, '이오테크닉스 36M PER')">⚠️ 이오테크닉스 (PER역행)</button>
+        <button type="button" class="preset-btn" onclick="applyPreset(0.54, -0.07, 0.66, 92, false, '삼성화재 60M PBR (2024~2025)')">🟡 삼성화재 PBR (리레이팅)</button>
+        <button type="button" class="preset-btn" onclick="applyPreset(0.70, 0.32, 0.93, 94, true, '삼성화재 60M PER (2026.12)')">🔴 삼성화재 PER (고무줄천장)</button>
+      </div>
+
+      <div class="sim-inputs">
+        <div class="field">
+          <label>설명력 (R²)</label>
+          <input type="number" id="inR2" step="0.01" value="0.54" oninput="runSim()">
+        </div>
+        <div class="field">
+          <label>회귀 (rev)</label>
+          <input type="number" id="inRev" step="0.01" value="0.46" oninput="runSim()">
+        </div>
+        <div class="field">
+          <label>선동행 / 역동행 (vis)</label>
+          <input type="number" id="inVis" step="0.01" value="0.92" oninput="runSim()">
+        </div>
+        <div class="field">
+          <label>현재 밴드 위치 (0=최저, 100=최고)</label>
+          <input type="number" id="inPct" min="0" max="100" step="1" value="15" oninput="runSim()">
+        </div>
+      </div>
+
+      <div style="margin-bottom:14px;">
+        <label style="font-size:0.84rem; font-weight:700; cursor:pointer;">
+          <input type="checkbox" id="inMultiHot" onchange="runSim()">
+          다른 밸류에이션 지표(PER·PBR·배당률 중 1개 이상)도 함께 과열/저배당 상태임
+        </label>
+      </div>
+
+      <div class="sim-result" id="simResult"></div>
+    </div>
+  </section>
+
+  <p class="footer-note">
+    📘 my-stock 밸류에이션 설명서 · 작성: 총괄 투자전문 비서 「버핏」 · 외부 의존성 없는 100% 독립 HTML 문서
+  </p>
+
+</main>
+
+<script>
+  function toggleTheme() {
+    document.body.classList.toggle('light-mode');
+    const isLight = document.body.classList.contains('light-mode');
+    document.getElementById('themeToggleBtn').textContent = isLight ? '🌙 다크' : '☀️ 라이트';
+  }
+
+  function clsR2(v)  { return v >= 0.40 ? 'grade-good-num' : (v >= 0.10 ? 'grade-mid-num' : 'grade-bad-num'); }
+  function clsRev(v) { return v >= 0.30 ? 'grade-good-num' : (v >= 0.10 ? 'grade-mid-num' : 'grade-bad-num'); }
+  function clsVis(v) { return v >= 0.70 ? 'grade-good-num' : (v >= 0.30 ? 'grade-mid-num' : (v >= 0 ? 'grade-mid-num' : 'grade-bad-num')); }
+
+  function applyPreset(r2, rev, vis, pct, multiHot, label) {
+    document.getElementById('inR2').value = r2;
+    document.getElementById('inRev').value = rev;
+    document.getElementById('inVis').value = vis;
+    document.getElementById('inPct').value = pct;
+    document.getElementById('inMultiHot').checked = multiHot;
+    runSim(label);
+  }
+
+  function runSim(presetLabel) {
+    const r2 = parseFloat(document.getElementById('inR2').value);
+    const rev = parseFloat(document.getElementById('inRev').value);
+    const vis = parseFloat(document.getElementById('inVis').value);
+    const pct = parseFloat(document.getElementById('inPct').value);
+    const multiHot = document.getElementById('inMultiHot').checked;
+
+    const r2Clip = Math.max(-1, Math.min(1, isNaN(r2) ? 0 : r2));
+    const fit = Math.round(((0.55 * r2Clip + 0.45 * (isNaN(rev) ? 0 : rev)) + 1) * 500) / 10;
+
+    let badgeCls = 'badge-yellow', signal = '🟡 관망 (중립 구간)', reason = '밴드 중앙 부근이거나 명확한 매수/매도 극단 구간이 아닙니다.';
+
+    if (vis < 0) {
+      badgeCls = 'badge-red';
+      signal = '⚠️ 패턴 3 · 역행 폐기 (관망)';
+      reason = '선동행(vis)이 마이너스입니다! 주가와 지표가 거꾸로 움직이는 고장 난 계기판이므로 이 지표로 매매하지 말고 다른 정상 지표로 갈아타세요.';
+    } else if (r2 < 0 || fit < 50) {
+      badgeCls = 'badge-yellow';
+      signal = '🟡 패턴 3 · 엔진 꺼짐/이탈 (관망)';
+      reason = '설명력(R²)이 음수이거나 적합도가 50점 미만입니다. 실적이 주가를 끌고 가지 못하므로 밴드 단독 판단을 중단하고 실적 확인 전까지 관망하세요.';
+    } else if (pct <= 22) {
+      if (r2 >= 0.40 && rev >= 0.30 && vis >= 0.60) {
+        badgeCls = 'badge-green';
+        signal = '🟢 패턴 1 · 황금 박스권 바닥 (적극 분할 매수)';
+        reason = '엔진(R²)·고무줄(rev)·핸들(vis) 3박자가 완벽한 상태에서 하위 20% 바닥권입니다. 실적 훼손만 없다면 적극 분할 매수 자리입니다!';
+      } else if (rev > 0) {
+        badgeCls = 'badge-green';
+        signal = '🟢🟡 패턴 2 · 느슨한 고무줄 바닥 (장기 분할 매수)';
+        reason = '저평가 바닥권은 맞지만 고무줄 탄성(rev)이 다소 느슨해 바닥에서 시간이 걸릴 수 있습니다. 몰빵 대신 3~4회 천천히 분할 매수하세요.';
+      } else {
+        badgeCls = 'badge-yellow';
+        signal = '🟡 하단 추락 주의 (관망 · 실적 확인 필수)';
+        reason = '밴드 하단이지만 회귀(rev ≤ 0)가 끊어져 떨어지는 칼날일 수 있습니다. 실적 턴어라운드 확인 전까지 섣불리 몰빵하지 마세요.';
+      }
+    } else if (pct >= 80) {
+      if (rev <= 0 && r2 >= 0.40) {
+        badgeCls = 'badge-yellow';
+        signal = '🟡 패턴 4 · 추세 돌파/리레이팅 (보유 유지 · 소량만 익절)';
+        reason = '엔진(R²)은 튼튼한데 고무줄(rev ≤ 0)이 끊어져 위로 뚫고 가는 체급 상승(가짜 고평가) 구간입니다! 전량 매도 금지, 타 지표 과열 전까지 보유하세요.';
+      } else if (rev >= 0.25 && pct >= 88 && multiHot) {
+        badgeCls = 'badge-red';
+        signal = '🔴 패턴 5 · 고무줄 천장 + 다중 과열 (분할 매도 · 리밸런싱 수확)';
+        reason = '고무줄(rev ≥ +0.25)이 팽팽하게 살아 있는 지표가 상위 10%를 돌파했고 타 지표도 동반 과열되었습니다. 3년 리밸런싱 원칙대로 분할 수확하세요!';
+      } else if (rev >= 0.25 && pct >= 88) {
+        badgeCls = 'badge-red';
+        signal = '🔴🟡 고무줄 천장 경계 (1차 분할 익절 검토)';
+        reason = '주지표가 상위 10% 과열권에 도달했습니다. 다른 지표(PER·PBR·배당률) 동반 과열 여부를 확인하며 1차 분할 익절을 검토하세요.';
+      } else {
+        badgeCls = 'badge-yellow';
+        signal = '🟡 상단 경계 (보유 · 추격매수 금지)';
+        reason = '밴드 상단 부근입니다. 신규 추격매수는 피하고 보유자는 이익(ROE·EPS) 추세를 지켜보세요.';
+      }
+    }
+
+    const fmt = v => (v >= 0 ? '+' : '') + v.toFixed(2);
+    document.getElementById('simResult').innerHTML = `
+      <div class="sim-result-top">
+        <span class="badge ${badgeCls}" style="font-size:0.9rem; padding:5px 13px;">${signal}</span>
+        <div class="sim-metrics-inline">
+          <span>적합도 <strong>${fit.toFixed(1)}점</strong></span>
+          <span>설명력 R² <span class="${clsR2(r2)}">${fmt(r2)}</span></span>
+          <span>회귀 rev <span class="${clsRev(rev)}">${fmt(rev)}</span></span>
+          <span>선동행 vis <span class="${clsVis(vis)}">${fmt(vis)}</span></span>
+          <span>밴드 위치 <strong>${pct <= 50 ? '하위 ' + Math.round(pct) + '%' : '상위 ' + Math.round(100 - pct) + '%'}</strong></span>
+        </div>
+      </div>
+      <p style="margin:0; font-size:0.9rem;">${presetLabel ? '<strong>[' + presetLabel + ']</strong> ' : ''}${reason}</p>
+    `;
+  }
+
+  runSim('리노공업 60M PBR 바닥 가정');
+</script>
+</body>
+</html>
