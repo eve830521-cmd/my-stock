@@ -10,6 +10,7 @@ from database import (
     check_cached_dart_api,
     search_corp,
     get_historical_prices,
+    get_latest_price,
     MYSTOCK_ROOT,
     MY_LIST_DIR,
 )
@@ -561,14 +562,7 @@ def compile_company_data(corp_name_or_query, start_year, end_year):
     if prices:
         current_price = float(prices[-1]['price'])
     elif stock_code:
-        try:
-            import FinanceDataReader as fdr
-            recent_date = (datetime.today() - pd.Timedelta(days=14)).strftime('%Y-%m-%d')
-            recent_df = fdr.DataReader(stock_code, recent_date)
-            if not recent_df.empty:
-                current_price = float(recent_df.iloc[-1]['Close'])
-        except Exception:
-            pass
+        current_price = get_latest_price(stock_code)
 
     df_raw['주가'] = current_price
 
@@ -1058,6 +1052,17 @@ def compile_company_data(corp_name_or_query, start_year, end_year):
     out_dir = MY_LIST_DIR / official_corp_name
     os.makedirs(out_dir, exist_ok=True)
     excel_path = str(out_dir / "Data.xlsx")
+
+    # 주가 수집 일시 실패 시 기존 정상 Sheet5(Band)/Sheet6(AnnualBand)가 증발하지 않도록 보존
+    if (sheet5.empty or sheet6.empty) and os.path.exists(excel_path):
+        try:
+            prev_xl = pd.ExcelFile(excel_path)
+            if sheet5.empty and 'Sheet5(Band)' in prev_xl.sheet_names:
+                sheet5 = prev_xl.parse('Sheet5(Band)')
+            if sheet6.empty and 'Sheet6(AnnualBand)' in prev_xl.sheet_names:
+                sheet6 = prev_xl.parse('Sheet6(AnnualBand)')
+        except Exception:
+            pass
 
     with pd.ExcelWriter(excel_path, engine='openpyxl') as writer:
         sheet1.to_excel(writer, sheet_name='Sheet1(Raw)', index=False)

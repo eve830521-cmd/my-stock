@@ -246,6 +246,80 @@ def fetch_dart_api(endpoint, params):
     return None
 
 
+def _fetch_naver_daily_prices(stock_code, start_date, end_date, count=3000):
+    """
+    네이버 금융 차트 API 직접 조회 (KRX 공식 수정주가 기준).
+    FinanceDataReader 0.9.x는 count=6000을 하드코딩해 네이버 403 차단이 발생하므로,
+    허용 범위 내 최대치(count=3000, 약 12년치)로 직접 조회합니다.
+    """
+    url = (
+        f"https://fchart.stock.naver.com/sise.nhn"
+        f"?timeframe=day&count={int(count)}&requestType=0&symbol={stock_code}"
+    )
+    try:
+        res = _http_session.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+        if res.status_code != 200 or not res.text:
+            return pd.DataFrame()
+        items = re.findall(r'<item data="(.*?)" />', res.text, re.DOTALL)
+        if not items:
+            return pd.DataFrame()
+        df = pd.read_csv(io.StringIO("\n".join(items)), delimiter="|", header=None, dtype={0: str})
+        df.columns = ["Date", "Open", "High", "Low", "Close", "Volume"]
+        df["Date"] = pd.to_datetime(df["Date"], format="%Y%m%d", errors="coerce")
+        df = df.dropna(subset=["Date"]).set_index("Date").sort_index()
+        for col in ("Open", "High", "Low", "Close", "Volume"):
+            df[col] = pd.to_numeric(df[col], errors="coerce")
+        df = df.dropna(subset=["Close"])
+        return df.loc[start_date.strftime("%Y-%m-%d"):end_date.strftime("%Y-%m-%d")]
+    except Exception as e:
+        print(f"Naver chart fetch error for {stock_code}: {e}")
+        return pd.DataFrame()
+
+
+def _fetch_yahoo_daily_prices(stock_code, start_date, end_date):
+    """
+    비상 폴백용 Yahoo Finance 일봉 조회 (.KS / .KQ).
+    배당락이 소급 차감되는 Adj Close 대신 분할·증자만 반영된 Close 컬럼을 사용합니다.
+    """
+    start_str = start_date.strftime("%Y-%m-%d")
+    end_str = end_date.strftime("%Y-%m-%d")
+    best_df = pd.DataFrame()
+    for suffix in (".KS", ".KQ"):
+        try:
+            df_try = fdr.DataReader(f"YAHOO:{stock_code}{suffix}", start_str, end_str)
+            if df_try is None or df_try.empty or "Close" not in df_try.columns:
+                continue
+            cols = [c for c in ("Open", "High", "Low", "Close", "Volume") if c in df_try.columns]
+            df_clean = df_try[cols].dropna(subset=["Close"]).sort_index()
+            if df_clean.empty:
+                continue
+            if (
+                best_df.empty
+                or df_clean.index[-1] > best_df.index[-1]
+                or (df_clean.index[-1] == best_df.index[-1] and len(df_clean) > len(best_df))
+            ):
+                best_df = df_clean
+        except Exception:
+            continue
+    return best_df
+
+
+def get_latest_price(stock_code):
+    """최근 30일 내 최신 종가 단건 조회 (네이버 1순위 -> Yahoo 폴백)"""
+    if not stock_code:
+        return 0.0
+    end_date = datetime.today()
+    start_date = end_date - pd.Timedelta(days=30)
+    df = _fetch_naver_daily_prices(stock_code, start_date, end_date, count=20)
+    if df.empty:
+        df = _fetch_yahoo_daily_prices(stock_code, start_date, end_date)
+    if not df.empty:
+        val = df.iloc[-1]["Close"]
+        if pd.notna(val) and float(val) > 0:
+            return float(val)
+    return 0.0
+
+
 def get_historical_prices(stock_code, years=10, force_refresh=False, start_year=None):
     endpoint = "fdr_prices"
     end_date = datetime.today()
@@ -254,36 +328,49 @@ def get_historical_prices(stock_code, years=10, force_refresh=False, start_year=
     params_str = f"{stock_code}_{years}y_weekly"
     today_str = end_date.strftime('%Y-%m-%d')
 
-    if not force_refresh:
-        conn = _get_conn()
-        c = conn.cursor()
-        c.execute("SELECT response, timestamp FROM api_cache WHERE endpoint=? AND params=?", (endpoint, params_str))
-        row = c.fetchone()
-        conn.close()
-        if row and str(row[1] or '')[:10] == today_str:
-            try:
-                cached_prices = json.loads(row[0])
-                if cached_prices:
+    stale_prices = []
+    conn = _get_conn()
+    c = conn.cursor()
+    c.execute("SELECT response, timestamp FROM api_cache WHERE endpoint=? AND params=?", (endpoint, params_str))
+    row = c.fetchone()
+    conn.close()
+    if row:
+        try:
+            cached_prices = json.loads(row[0])
+            if cached_prices:
+                stale_prices = cached_prices
+                if not force_refresh and str(row[1] or '')[:10] == today_str:
                     first_d = str(cached_prices[0].get('date', ''))
                     # 과거 end_date.replace(year=...)로 인해 11월 중순부터 잘려 캐싱된 경우 1월 초부터 재수집
                     if not first_d.startswith(f"{target_start_year}-11-"):
                         return cached_prices
-            except Exception:
-                pass
+        except Exception:
+            pass
 
     try:
-        df = fdr.DataReader(stock_code, start_date.strftime('%Y-%m-%d'), end_date.strftime('%Y-%m-%d'))
+        # 1순위: 네이버 금융 차트 API (KRX 수정주가 100% 일치, count=3000)
+        df = _fetch_naver_daily_prices(stock_code, start_date, end_date, count=3000)
+        # 2순위: 비상 폴백 (Yahoo Finance .KS/.KQ, Close 컬럼 기준)
         if df.empty:
+            df = _fetch_yahoo_daily_prices(stock_code, start_date, end_date)
+        # 3순위: 외부 소스 모두 실패 시 직전 정상 캐시 유지 (Sheet5(Band) 증발 방지)
+        if df.empty:
+            if stale_prices:
+                print(f"Warning: price fetch failed for {stock_code}, using stale cached prices ({len(stale_prices)} rows)")
+                return stale_prices
             return []
 
         # 매주 금요일(주말일) 기준 주봉 OHLCV 리샘플링 (단, 마지막 포인트는 실제 최신 거래일 날짜와 종가 반영)
-        df_weekly = df.resample('W-FRI').agg({
-            'Open': 'first',
-            'High': 'max',
-            'Low': 'min',
-            'Close': 'last',
-            'Volume': 'sum'
-        }).dropna(subset=['Close'])
+        agg_map = {'Close': 'last'}
+        if 'Open' in df.columns:
+            agg_map['Open'] = 'first'
+        if 'High' in df.columns:
+            agg_map['High'] = 'max'
+        if 'Low' in df.columns:
+            agg_map['Low'] = 'min'
+        if 'Volume' in df.columns:
+            agg_map['Volume'] = 'sum'
+        df_weekly = df.resample('W-FRI').agg(agg_map).dropna(subset=['Close'])
 
         prices = []
         for index, row_data in df_weekly.iterrows():
@@ -291,10 +378,10 @@ def get_historical_prices(stock_code, years=10, force_refresh=False, start_year=
             prices.append({
                 'date': index.strftime('%Y-%m-%d'),
                 'price': c_val,
-                'open': float(row_data['Open']) if pd.notna(row_data.get('Open')) and float(row_data['Open']) > 0 else c_val,
-                'high': float(row_data['High']) if pd.notna(row_data.get('High')) and float(row_data['High']) > 0 else c_val,
-                'low': float(row_data['Low']) if pd.notna(row_data.get('Low')) and float(row_data['Low']) > 0 else c_val,
-                'volume': float(row_data['Volume']) if pd.notna(row_data.get('Volume')) else 0.0,
+                'open': float(row_data['Open']) if 'Open' in row_data and pd.notna(row_data.get('Open')) and float(row_data['Open']) > 0 else c_val,
+                'high': float(row_data['High']) if 'High' in row_data and pd.notna(row_data.get('High')) and float(row_data['High']) > 0 else c_val,
+                'low': float(row_data['Low']) if 'Low' in row_data and pd.notna(row_data.get('Low')) and float(row_data['Low']) > 0 else c_val,
+                'volume': float(row_data['Volume']) if 'Volume' in row_data and pd.notna(row_data.get('Volume')) else 0.0,
             })
 
         if prices and not df.empty:
@@ -319,6 +406,8 @@ def get_historical_prices(stock_code, years=10, force_refresh=False, start_year=
         return prices
     except Exception as e:
         print(f"Error fetching historical prices for {stock_code}: {e}")
+        if stale_prices:
+            return stale_prices
         return []
 
 
