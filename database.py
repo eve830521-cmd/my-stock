@@ -276,9 +276,51 @@ def _fetch_naver_daily_prices(stock_code, start_date, end_date, count=3000):
         return pd.DataFrame()
 
 
+def _fetch_naver_mobile_daily_prices(stock_code, start_date, end_date):
+    """
+    2순위 폴백: 네이버 증권 모바일 차트 JSON API (KRX 공식 수정주가 100% 일치).
+    fchart.stock.naver.com(count=3000)이 차단되거나 12년 초과의 장기 구간이 필요할 때 사용합니다.
+    """
+    start_dt = start_date.strftime("%Y%m%d") + "0000"
+    end_dt = end_date.strftime("%Y%m%d") + "2359"
+    url = (
+        f"https://api.stock.naver.com/chart/domestic/item/{stock_code}/day"
+        f"?startDateTime={start_dt}&endDateTime={end_dt}"
+    )
+    try:
+        res = _http_session.get(url, headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
+        if res.status_code != 200 or not res.text:
+            return pd.DataFrame()
+        rows = res.json()
+        if not isinstance(rows, list) or not rows:
+            return pd.DataFrame()
+        df = pd.DataFrame(rows)
+        if "localDate" not in df.columns or "closePrice" not in df.columns:
+            return pd.DataFrame()
+        df["Date"] = pd.to_datetime(df["localDate"].astype(str), format="%Y%m%d", errors="coerce")
+        rename_map = {
+            "openPrice": "Open",
+            "highPrice": "High",
+            "lowPrice": "Low",
+            "closePrice": "Close",
+            "accumulatedTradingVolume": "Volume",
+        }
+        df = df.rename(columns=rename_map)
+        df = df.dropna(subset=["Date"]).set_index("Date").sort_index()
+        keep_cols = [c for c in ("Open", "High", "Low", "Close", "Volume") if c in df.columns]
+        df = df[keep_cols]
+        for col in keep_cols:
+            df[col] = pd.to_numeric(df[col], errors="coerce")
+        df = df.dropna(subset=["Close"])
+        return df.loc[start_date.strftime("%Y-%m-%d"):end_date.strftime("%Y-%m-%d")]
+    except Exception as e:
+        print(f"Naver mobile chart fetch error for {stock_code}: {e}")
+        return pd.DataFrame()
+
+
 def _fetch_yahoo_daily_prices(stock_code, start_date, end_date):
     """
-    비상 폴백용 Yahoo Finance 일봉 조회 (.KS / .KQ).
+    3순위 비상 폴백용 Yahoo Finance 일봉 조회 (.KS / .KQ).
     배당락이 소급 차감되는 Adj Close 대신 분할·증자만 반영된 Close 컬럼을 사용합니다.
     """
     start_str = start_date.strftime("%Y-%m-%d")
@@ -304,13 +346,45 @@ def _fetch_yahoo_daily_prices(stock_code, start_date, end_date):
     return best_df
 
 
+def _validate_fallback_against_cache(candidate_prices, stale_prices, max_median_diff_pct=1.5, min_overlap=10):
+    """
+    비상 폴백(Yahoo) 시계열을 직전 정상 캐시(네이버 수정주가)와 대조하여
+    무상증자·분할 소급 미반영 등 체계적 왜곡(예: GST 2배 괴리)이 감지되면 차단합니다.
+    Returns: (is_valid: bool, median_diff_pct: float | None)
+    """
+    if not candidate_prices or not stale_prices or len(stale_prices) < 2:
+        return True, None
+
+    cand_map = {
+        str(p.get("date", "")): float(p.get("price", 0) or 0)
+        for p in candidate_prices
+        if p.get("date")
+    }
+    diffs = []
+    # 직전 캐시의 마지막 1행(장중/미완성 주 가능)은 제외하고 확정 과거 주봉만 비교
+    for sp in stale_prices[:-1]:
+        d = str(sp.get("date", ""))
+        old_p = float(sp.get("price", 0) or 0)
+        new_p = cand_map.get(d, 0.0)
+        if old_p > 0 and new_p > 0:
+            diffs.append(abs(new_p - old_p) / old_p * 100.0)
+
+    if len(diffs) < min_overlap:
+        return True, None
+
+    median_diff = float(pd.Series(diffs).median())
+    return (median_diff <= float(max_median_diff_pct)), median_diff
+
+
 def get_latest_price(stock_code):
-    """최근 30일 내 최신 종가 단건 조회 (네이버 1순위 -> Yahoo 폴백)"""
+    """최근 30일 내 최신 종가 단건 조회 (네이버 fchart 1순위 -> 네이버 모바일 2순위 -> Yahoo 3순위)"""
     if not stock_code:
         return 0.0
     end_date = datetime.today()
     start_date = end_date - pd.Timedelta(days=30)
     df = _fetch_naver_daily_prices(stock_code, start_date, end_date, count=20)
+    if df.empty:
+        df = _fetch_naver_mobile_daily_prices(stock_code, start_date, end_date)
     if df.empty:
         df = _fetch_yahoo_daily_prices(stock_code, start_date, end_date)
     if not df.empty:
@@ -348,12 +422,20 @@ def get_historical_prices(stock_code, years=10, force_refresh=False, start_year=
             pass
 
     try:
+        source_used = "naver_fchart"
         # 1순위: 네이버 금융 차트 API (KRX 수정주가 100% 일치, count=3000)
         df = _fetch_naver_daily_prices(stock_code, start_date, end_date, count=3000)
-        # 2순위: 비상 폴백 (Yahoo Finance .KS/.KQ, Close 컬럼 기준)
+        # 장기 구간(12년 초과) 요청으로 count=3000 시작일이 부족하거나 1순위 실패 시 2순위 네이버 모바일 JSON API 사용
+        if df.empty or (target_start_year <= 2014 and df.index[0].year > target_start_year):
+            df_mobile = _fetch_naver_mobile_daily_prices(stock_code, start_date, end_date)
+            if not df_mobile.empty:
+                df = df_mobile
+                source_used = "naver_mobile"
+        # 3순위: 비상 폴백 (Yahoo Finance .KS/.KQ, Close 컬럼 기준)
         if df.empty:
             df = _fetch_yahoo_daily_prices(stock_code, start_date, end_date)
-        # 3순위: 외부 소스 모두 실패 시 직전 정상 캐시 유지 (Sheet5(Band) 증발 방지)
+            source_used = "yahoo_close"
+        # 4순위: 외부 소스 모두 실패 시 직전 정상 캐시 유지 (Sheet5(Band) 증발 방지)
         if df.empty:
             if stale_prices:
                 print(f"Warning: price fetch failed for {stock_code}, using stale cached prices ({len(stale_prices)} rows)")
@@ -393,6 +475,17 @@ def get_historical_prices(stock_code, years=10, force_refresh=False, start_year=
                 prices[-1]['high'] = latest_actual_close
             if latest_actual_close < prices[-1].get('low', latest_actual_close):
                 prices[-1]['low'] = latest_actual_close
+
+        # Yahoo 비상 폴백 발동 시 직전 정상 캐시(네이버) 대비 괴리율 가드 (분할/무상증자 2배 왜곡 차단)
+        if source_used == "yahoo_close" and stale_prices:
+            is_valid, med_diff = _validate_fallback_against_cache(prices, stale_prices, max_median_diff_pct=1.5)
+            if not is_valid:
+                print(
+                    f"Warning: Yahoo fallback rejected for {stock_code} "
+                    f"(median divergence {med_diff:.2f}% > 1.50% vs cached Naver prices); "
+                    f"preserving cached prices ({len(stale_prices)} rows)"
+                )
+                return stale_prices
 
         with _db_lock:
             conn = _get_conn()
